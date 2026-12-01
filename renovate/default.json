@@ -67,6 +67,13 @@
       "matchPackageNames": ["TrislabCompany/tl-platform"],
       "matchUpdateTypes": ["major"],
       "enabled": false
+    },
+    {
+      "description": "A repository's own reusable workflows, called at @main, stay at @main. Azure's federated credentials trust the OIDC subject job_workflow_ref <workflow>@refs/heads/main, so a digest pin makes every Azure sign-in fail (tl-cloud-infrastructure #162, fixed in #172). check-pins.py exempts these calls.",
+      "matchManagers": ["github-actions"],
+      "matchPackageNames": ["TrislabCompany/**"],
+      "matchCurrentValue": "main",
+      "enabled": false
     }
   ]
 }

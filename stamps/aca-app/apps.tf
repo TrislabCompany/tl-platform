@@ -7,6 +7,8 @@ locals {
     PLATFORM_ENVIRONMENT = var.config.environment
     PLATFORM_TENANCY     = var.config.tenancy
     PLATFORM_TENANTS     = join(",", var.tenants[*].name)
+    # Compact JSON, {} when no external app has a hostname (README "Settings").
+    PLATFORM_PUBLIC_URLS = jsonencode(local.public_urls)
   }
 }
 

@@ -29,6 +29,20 @@ In a prod landing zone, also the alert rules of section 6.8, sent to every actio
 | `<stamp>-<app>-server-errors` | Every app with ingress | 5 or more requests are answered with 5xx in 15 minutes. Azure Monitor can't divide one metric by another, so the 5 per cent of section 6.8 waits for the observability platform app, and 15 minutes is the nearest metric alert window to 10 |
 | `<stamp>-<app>-no-replica` | Every app with ingress and `caps.min_replicas` above 0 | It has no running replica for 5 minutes. The deploy refuses a `min_replicas` below the caps, so only the caps promise a lower limit above 0 |
 
+## Settings
+
+Every app of the stamp, internal and without ingress too, gets these settings as environment variables, besides its own `env` and a secret per entry in `secrets` (section 6.4). They are set by this template on every apply; the app deploy changes only the images, sizing and profile, so they survive every deploy.
+
+| Setting | Value |
+|---|---|
+| `PLATFORM_STAMP` | The stamp's name, such as `shr-web-staging` |
+| `PLATFORM_ENVIRONMENT` | `environment` from `stamp.yaml` |
+| `PLATFORM_TENANCY` | `shared` or `dedicated` |
+| `PLATFORM_TENANTS` | The stamp's tenants, comma-separated |
+| `PLATFORM_PUBLIC_URLS` | The public origins of each external app, as compact JSON: the key is the app's name, the value an array of `https://<hostname>` origins, with no trailing slash or path, the primary one first. Only an external app with at least one hostname appears; `{}` when none has one. Example: `{"web":["https://example.com","https://staging-corporate-site.trislab.com"]}` |
+
+An app's hostnames are those of `catalog/tenants.yaml` for it, plus the derived `*.trislab.com` name (`07-catalog-and-ipam.md` section 3.1). **The primary origin** is the first: custom domains, any hostname not under `trislab.com`, come before `*.trislab.com` names, and each group is sorted alphabetically. So a product's own domain is primary once it is in the catalog, and the stamp's `trislab.com` name until then. An app's API builds the links in its e-mails, such as a password reset or an invitation, from the primary origin of its front end. A change to the hostnames changes the setting, so the next apply starts a new revision of every app.
+
 ## Logs
 
 Every app writes its logs as one JSON object per line on standard output, never to files (ADR 0062 in `tl-cloud-infrastructure`). Azure Monitor collects the lines into `ContainerAppConsoleLogs_CL` in the landing zone's Log Analytics workspace and keeps them for 30 days (section 6.8). `tl-template-saas` and `tl-template-webapp` write this format out of the box.
@@ -93,6 +107,7 @@ ContainerAppConsoleLogs_CL
 
 ## Changes
 
+- `v1.3.0`: the new setting `PLATFORM_PUBLIC_URLS` on every app: the public origins of each external app, primary first (a custom domain before a `*.trislab.com` name), so an app's API can build the links in its e-mails to its front end. The new section Settings lists every setting an app may rely on. A stamp needs no change in `stamp.yaml`; its first apply on this version adds the setting, which starts a new revision of every app.
 - `v1.2.0`: the new optional `network.mode`, `vnet` by default or `managed` (ADR 0058 in `tl-cloud-infrastructure`). A `managed` stamp has no subnet, NSG or range in `catalog/ipam.yaml`, so Azure creates no load balancer or public IP for it, about EUR 20 a month less per stamp; its apps keep the Cloudflare IP restrictions. `managed` is refused in a `regulated` landing zone, with `zone_redundant: true`, with a `subnet_cidr` or with an ipam range, and the mode joins the fields that can't change. A stamp without `network.mode` plans as before: a `moved` block keeps its subnet and NSG at `module.network[0]`.
 - `v1.1.0`: the alert rules of section 6.8 in a prod landing zone, sent to the new input `alert_action_group_ids`, which the generator passes from `ALERT_ACTION_GROUP_IDS` in `lz-<lz>`; a prod stamp fails the plan without one. The new optional `caps.min_replicas`, 0 by default, is the lower replica limit the deploy must keep, and above 0 adds the No replica rule. A `pr<n>` check no longer matches `prod`, which failed every prod stamp. A sandbox stamp plans as before; a stamp that takes this version regenerates its `main.tf`.
 

@@ -141,5 +141,11 @@ run "customer_sandbox" {
     condition     = !azurerm_container_app.this["api"].ingress[0].external_enabled && length(azurerm_container_app.this["api"].ingress[0].ip_security_restriction) == 0 && contains([for e in azurerm_container_app.this["api"].template[0].container[0].env : e.value if e.name == "LOG_LEVEL"], "info")
     error_message = "internal app"
   }
+  assert {
+    condition = alltrue([
+      for a in azurerm_container_app.this : [for e in a.template[0].container[0].env : e.value if e.name == "PLATFORM_PUBLIC_URLS"] == ["{\"admin\":[\"https://dev-construction-astra-group-admin.trislab.com\"],\"dashboard\":[\"https://dev-construction-astra-group.trislab.com\"]}"]
+    ])
+    error_message = "every app, the internal api too, gets the origins of each external app"
+  }
 }
 

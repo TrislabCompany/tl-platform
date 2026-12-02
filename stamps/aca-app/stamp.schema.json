@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/TrislabCompany/tl-platform/stamps/aca-app/stamp.schema.json",
-  "title": "stamp.yaml of aca-app v1.2.0",
+  "title": "stamp.yaml of aca-app v1.3.0",
   "description": "06-stamp-templates.md sections 3.1 and 3.3 of tl-cloud-infrastructure. v1.1.0 has the Consumption profile only, no zone redundancy and no backing services (section 8); caps.min_replicas is optional, 0 by default; network.mode is vnet (a subnet of the spoke, the default) or managed (no subnet: ADR 0058).",
   "type": "object",
   "additionalProperties": false,

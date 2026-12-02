@@ -112,7 +112,8 @@ run "shr_web_staging" {
     condition = {
       for e in azurerm_container_app.this["web"].template[0].container[0].env : e.name => e.value
       } == {
-      PLATFORM_STAMP = "shr-web-staging", PLATFORM_ENVIRONMENT = "staging", PLATFORM_TENANCY = "dedicated", PLATFORM_TENANTS = "corporate-site"
+      PLATFORM_STAMP       = "shr-web-staging", PLATFORM_ENVIRONMENT = "staging", PLATFORM_TENANCY = "dedicated", PLATFORM_TENANTS = "corporate-site"
+      PLATFORM_PUBLIC_URLS = "{\"web\":[\"https://staging-corporate-site.trislab.com\"]}"
     }
     error_message = "settings"
   }
@@ -175,6 +176,29 @@ run "no_external_app_no_rule_200" {
   assert {
     condition     = !contains(keys(module.network[0].rules), "cloudflare")
     error_message = "rule 200"
+  }
+  assert {
+    condition     = [for e in azurerm_container_app.this["worker"].template[0].container[0].env : e.value if e.name == "PLATFORM_PUBLIC_URLS"] == ["{}"]
+    error_message = "PLATFORM_PUBLIC_URLS is {} without an external app"
+  }
+}
+
+# A product's own domain is the primary origin, before its *.trislab.com name.
+run "custom_domain_primary" {
+  command = plan
+  variables {
+    tenants = [{
+      name = "corporate-site", customer = "trislab", stamp = "products-sandbox-neu/corporate-site-staging"
+      hostnames = [
+        { fqdn = "staging-corporate-site.trislab.com", app = "web" },
+        { fqdn = "www.example.com", app = "web" },
+        { fqdn = "example.com", app = "web" },
+      ]
+    }]
+  }
+  assert {
+    condition     = [for e in azurerm_container_app.this["web"].template[0].container[0].env : e.value if e.name == "PLATFORM_PUBLIC_URLS"] == [jsonencode({ web = ["https://example.com", "https://www.example.com", "https://staging-corporate-site.trislab.com"] })]
+    error_message = "custom domains first, sorted, then *.trislab.com"
   }
 }
 

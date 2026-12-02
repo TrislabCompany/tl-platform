@@ -50,6 +50,18 @@ locals {
   } : {}
   hostnames = merge(local.catalog_hostnames, local.derived_hostnames)
 
+  # PLATFORM_PUBLIC_URLS: each external app's origins, built from the config
+  # alone so the apps' own attributes never feed back into their settings. The
+  # first origin is the primary one, which an app's API uses for links in
+  # e-mails: a custom domain (not under trislab.com) before a *.trislab.com
+  # name, each group sorted alphabetically, so a product's own domain wins.
+  public_urls = {
+    for a in local.external_apps : a => concat(
+      sort([for h, app in local.hostnames : "https://${lower(h)}" if app == a && !endswith(lower(h), ".trislab.com")]),
+      sort([for h, app in local.hostnames : "https://${lower(h)}" if app == a && endswith(lower(h), ".trislab.com")]),
+    ) if contains(values(local.hostnames), a)
+  }
+
   # The fields that can't change once the stamp exists (06 section 3.1). A
   # vnet stamp keeps the map it was created with, so stamps from before
   # network.mode plan unchanged; a managed one adds the mode.

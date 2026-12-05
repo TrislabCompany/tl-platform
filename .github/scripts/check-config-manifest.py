@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
 """Check a Container App's settings against the app's settings manifest (D-47).
 
-  check-config-manifest.py <config-manifest.json> <container-app.json> <label>
+  check-config-manifest.py <config-manifest.json> <container-app.json> <label> <environment>
 
 The manifest is the app's config-manifest.json (tl-framework, Trislab.Framework.Testing);
-the Container App is the ARM GET of the app. Every setting is read from the first
-container's environment variables, as its `env` (or its key with `:` as `__`). The check
-fails when a required setting has no value and no secret, when a secret setting is a plain
-value, and when a secretRef names a secret the app doesn't have. A setting for the
-`local` environment only is skipped. Values are never printed.
+the Container App is the ARM GET of the app; <environment> is the name of the GitHub
+Environment, whose last part is the stamp's environment. That maps to a manifest
+environment: dev -> dev; test, staging, uat, perf, demo -> test; prod -> prod; a
+preview prN -> dev. Only settings listed for that environment are checked. Every setting
+is read from the first container's environment variables, as its `env` (or its key with
+`:` as `__`). The check fails when a required setting has no value and no secret, when a
+secret setting is a plain value, when a secretRef names a secret the app doesn't have,
+and when the manifest lists none of dev, test and prod (an older manifest). The manifest
+has no way to say that appsettings set a value, so a required setting must reach the
+container whoever sets it. Values are never printed.
 
 The app workflows embed this file (app-deploy, app-promote, app-release);
 test_check_config_manifest.py fails when a copy differs. Exits 1 on a problem."""
@@ -46,11 +51,30 @@ def load_jsonc(text):
     return json.loads(re.sub(r',(\s*[\]}])', r'\1', "".join(out)))
 
 
-def check(manifest, app, label):
-    """Return one line per problem of the Container App `app` against `manifest`."""
+MANIFEST_ENVIRONMENTS = ("dev", "test", "prod")
+
+
+def manifest_environment(name):
+    """The manifest environment of a GitHub Environment name, or None."""
+    last = name.rsplit("-", 1)[-1]
+    if last in ("dev", "test", "prod"):
+        return last
+    if last in ("staging", "uat", "perf", "demo"):
+        return "test"
+    return "dev" if re.fullmatch(r"pr[0-9]+", last) else None
+
+
+def check(manifest, app, label, environment):
+    """Return one line per problem of the Container App `app` against `manifest`
+    for the GitHub Environment `environment`."""
     settings = manifest.get("settings") if isinstance(manifest, dict) else None
     if not isinstance(settings, list):
         return [f"{label}: the manifest has no settings list"]
+    target = manifest_environment(environment)
+    if target is None:
+        return [f"{label}: the Environment '{environment}' has no tier name, so its settings can't be matched to dev, test or prod"]
+    if not any(e in MANIFEST_ENVIRONMENTS for s in settings for e in s.get("environments") or []):
+        return [f"{label}: the manifest lists none of the environments dev, test and prod; name them so in config-manifest.json"]
     props = app.get("properties", {})
     containers = props.get("template", {}).get("containers") or [{}]
     env = {e["name"]: e for e in containers[0].get("env") or []}
@@ -62,7 +86,7 @@ def check(manifest, app, label):
             problems.append(f"{label}: {name} refers to the secret '{ref}', which the app doesn't have")
     for s in settings:
         key = s.get("key")
-        if not key or s.get("environments") == ["local"]:
+        if not key or target not in (s.get("environments") or []):
             continue
         name = s.get("env") or key.replace(":", "__")
         e = env.get(name)
@@ -77,8 +101,8 @@ def check(manifest, app, label):
 
 
 def main(argv):
-    if len(argv) != 4:
-        print("usage: check-config-manifest.py <config-manifest.json> <container-app.json> <label>", file=sys.stderr)
+    if len(argv) != 5:
+        print("usage: check-config-manifest.py <config-manifest.json> <container-app.json> <label> <environment>", file=sys.stderr)
         return 2
     try:
         with open(argv[1], encoding="utf-8") as f:
@@ -88,7 +112,7 @@ def main(argv):
         return 1
     with open(argv[2], encoding="utf-8") as f:
         app = json.load(f)
-    problems = check(manifest, app, argv[3])
+    problems = check(manifest, app, argv[3], argv[4])
     for p in problems:
         print(f"::error::{p}")
     return 1 if problems else 0

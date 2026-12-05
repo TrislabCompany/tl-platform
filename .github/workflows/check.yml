@@ -3,7 +3,7 @@ name: Check
 # Checks every module on a PR, offline: tofu fmt, then init, validate and, where
 # a tests/ folder exists, tofu test with mock providers, in each folder with a
 # versions.tf; then actionlint on the workflows, the action pins, shellcheck on
-# the scripts, and the skill pointers.
+# the scripts, the skill pointers and the script tests.
 # Nothing signs in anywhere.
 #
 # The job `check` is the required check on main (step A0 of roadmap phase 4 in
@@ -70,3 +70,6 @@ jobs:
 
       - name: Skill pointers
         run: python3 .github/scripts/check-skills.py
+
+      - name: Script tests
+        run: python3 -m unittest discover -s .github/scripts -p 'test_*.py'

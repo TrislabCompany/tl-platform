@@ -58,6 +58,8 @@ The rules for writing code are in `.claude/rules/`. Each has `paths:` front matt
 ## Git and review
 
 - Branch from `main` with a short kebab-case topic; a release branch is `<module>-v<x.y.z>` (`release-module` skill). One change per PR; a workflow change goes in its own PR.
+- **Name a worktree for its work.** A worktree is a sibling folder `c:	l\<repo>-<topic>`; the topic names the roadmap step or the feature it works on (`tl-platform-38e-config-docs`, `tl-platform-usage-limits`), so the folder name alone says what it is about. Never a bare number, a date or a generic name (`fix`, `pr`, `done`, `wt2`).
+- **Remove a worktree once its pull request is merged or closed.** Each worktree holds its own `node_modules`, `bin` and `obj`; left behind, they fill the disk. Run `git worktree remove <path>` from the main clone, then delete the local branch. If the remove fails or the worktree has uncommitted changes, stop and tell the user; never fall back to `rm -rf`, which can follow a link and delete another folder. Never remove a worktree another session is using.
 - The PR title is an imperative plain sentence of 72 characters or fewer, a release `<module> vX.Y.Z`; it becomes the squash commit.
 - A PR merges with the check `check` green and one CODEOWNERS approval (`devops`), never your own. The author resolves the threads.
 - A review checks: the consumer's view (`contracts.md`: is this a major?), a rejected case for each new limit, pins, permissions, the README's Changes entry, no secrets or customer names.

@@ -551,6 +551,360 @@
           }
         }
       ]
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Context size per request",
+      "description": "Input, cache read and cache write of one model request: the average and the largest, main session and subagents.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 16,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "avg_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
+          "queryType": "range",
+          "legendFormat": "main, average"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
+          "queryType": "range",
+          "legendFormat": "main, largest"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "avg_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"agent:.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
+          "queryType": "range",
+          "legendFormat": "subagents, average"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "max_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"agent:.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
+          "queryType": "range",
+          "legendFormat": "subagents, largest"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "custom": {
+            "drawStyle": "points",
+            "pointSize": 5
+          }
+        },
+        "overrides": []
+      },
+      "options": {}
+    },
+    {
+      "id": 12,
+      "type": "stat",
+      "title": "Main session against subagents",
+      "description": "Tokens. Main and subagents are what the session logs hold, so usage.py agrees with their sum. Other: session titles, suggestions and web fetch summaries, which are never logged.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 19,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap cache_creation_tokens [$__range]))",
+          "queryType": "instant",
+          "instant": true,
+          "legendFormat": "main"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap cache_creation_tokens [$__range]))",
+          "queryType": "instant",
+          "instant": true,
+          "legendFormat": "subagents"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap cache_creation_tokens [$__range]))",
+          "queryType": "instant",
+          "instant": true,
+          "legendFormat": "other"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "noValue": "0",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "orientation": "horizontal",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 13,
+      "type": "table",
+      "title": "Text returned by each tool",
+      "description": "Size of what the tools gave back to the model. MCP tools show as one name.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 8,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (tool_name) (sum_over_time({service_name=\"claude-code\"} | event_name=\"tool_result\" | unwrap tool_result_size_bytes [$__range]))",
+          "queryType": "instant",
+          "instant": true,
+          "legendFormat": "{{tool_name}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Text"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "bytes"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Text",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "tool_name": "Tool",
+              "Value #A": "Text"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "type": "table",
+      "title": "Tokens by repository",
+      "description": "The repository of the folder the session started in; a subagent counts under its session. usage.py shows branches, and the worktree each subagent worked in.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 27,
+        "w": 10,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (repository) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap input_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap output_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap cache_read_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap cache_creation_tokens [$__range]))",
+          "queryType": "instant",
+          "instant": true,
+          "legendFormat": "{{repository}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Tokens",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "repository": "Repository",
+              "Value #A": "Tokens"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "type": "table",
+      "title": "Sessions by repository",
+      "description": "",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 18,
+        "y": 27,
+        "w": 6,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "count by (repository) (sum by (repository, session_id) (count_over_time({service_name=\"claude-code\"} | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" [$__range])))",
+          "queryType": "instant",
+          "instant": true,
+          "legendFormat": "{{repository}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Sessions"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Sessions",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "repository": "Repository",
+              "Value #A": "Sessions"
+            }
+          }
+        }
+      ]
     }
   ]
 }

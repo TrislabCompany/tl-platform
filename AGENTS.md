@@ -25,6 +25,7 @@ The same block starts the `AGENTS.md` of every Trislab repository, so an agent i
 - **Released as:** a tag `<module>/vX.Y.Z` per module, which an organization owner creates on the merge commit (see Rules).
 - **Skills:** `.agents/skills/`, listed under [Skills](#skills).
 - **Scripts:** each stamp template's `generate.ps1`, and the commands under [Checks](#checks).
+  - `observability/claude-code/usage.py` summarises Claude Code's local session logs per day, repository and branch and compares them with the local stack (`observability/README.md`).
   - `.github/scripts/check-config-manifest.py` checks an app's settings against its `config-manifest.json` (D-47). The three app workflows that deploy embed it, and its tests (`test_check_config_manifest.py`) fail when a copy differs: change the script, then paste it into all three.
   - Add a script when the same kind of work comes back and a script makes it faster and cheaper in tokens. Name it here, and in the skill that uses it. Write none for one-off work.
   - A script prints a summary and the errors, not a dump.

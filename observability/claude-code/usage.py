@@ -1,0 +1,469 @@
+#!/usr/bin/env python3
+"""Summarise Claude Code's local session logs per day, repository and branch, and compare them with
+the local telemetry stack.
+
+    python observability/claude-code/usage.py [--days <n>] [--config <dir>]... [--db <file>]
+                                              [--no-gh] [--no-stack]
+
+The totals are added to a SQLite file outside the repository (~/.claude-usage/usage.db), so they stay
+after Claude Code deletes the logs. It holds ids, times, counts, tool names, repository and branch
+names, and the first word of commands: never a prompt, an answer, a file or a full command.
+
+Standard library only. Uses git (repository names) and gh (merged pull requests) when installed.
+Exit code 1 when no session log folder is found.
+"""
+
+import argparse
+import datetime as dt
+import functools
+import json
+import os
+import pathlib
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.parse
+import urllib.request
+
+LOKI = "http://127.0.0.1:13100/loki/api/v1/query_range"
+LOKI_DAYS = 30  # observability/loki.yaml keeps events this long
+KINDS = ("input", "output", "cache_read", "cache_write")
+USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
+EVENT = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+NONE = "(none)"
+# A later scan moves a row to where the agent has worked since; one that finds no checkout does not.
+PLACE = (f"repo = case when excluded.repo = '{NONE}' then repo else excluded.repo end, "
+         f"branch = case when excluded.repo = '{NONE}' then branch else excluded.branch end")
+
+SCHEMA = """
+create table if not exists request (key text primary key, request_id text, ts text, day text, session text,
+    agent text, repo text, branch text, input int, output int, cache_read int, cache_write int);
+create table if not exists tool (id text primary key, day text, session text, repo text, branch text,
+    name text, command text, bytes int);
+create table if not exists session (id text primary key, started text, entrypoint text, config text);
+create table if not exists repo (name text primary key, slug text);
+create table if not exists pr (repo text, number int, day text, branch text, primary key (repo, number));
+create table if not exists meta (key text primary key, value text);
+"""
+
+
+# Commands ---------------------------------------------------------------------------------------
+
+PLAIN = re.compile(r"[a-z][a-z0-9_-]{0,23}(\.(exe|cmd|bat|ps1|sh|py))?")
+CMDLET = re.compile(r"[A-Z][a-z]+-[A-Z][A-Za-z]{1,30}")
+ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=[^\s\"'`$()\\;|&]*")
+CHANGE_FOLDER = re.compile(r"(?:cd|pushd|Set-Location)[ \t]+(\"[^\"\n]*\"|'[^'\n]*'|[^\s\"';&|]+)[ \t]*(?:&&|;|\n)\s*")
+
+
+def first_word(command: str) -> str:
+    """The program a command runs, or a fixed placeholder when the word could be anything else.
+
+    A leading `cd <folder> &&` and unquoted `NAME=value` settings are passed over. A word that does not
+    look like a program name is not kept, so a value or a token never is."""
+    text = "\n".join(line for line in command.splitlines() if not line.lstrip().startswith("#")).strip()
+    while match := CHANGE_FOLDER.match(text):
+        text = text[match.end():]
+    words = text.split()
+    while words and ASSIGNMENT.fullmatch(words[0]):
+        words = words[1:]
+    if not words:
+        return "(other)"
+    word = words[0]
+    if "/" in word:
+        word = word.rsplit("/", 1)[1]
+    if (PLAIN.fullmatch(word) or CMDLET.fullmatch(word)) and sum(c.isdigit() for c in word) < 4:
+        return word
+    return "(other)"
+
+
+# Repositories -----------------------------------------------------------------------------------
+
+def native(path: str) -> str:
+    """A Git Bash path (/c/tl/x) as Windows takes it."""
+    if os.name == "nt" and (match := re.match(r"/([A-Za-z])(/.*|$)", path)):
+        return f"{match[1]}:{match[2] or '/'}"
+    return path
+
+
+def git(folder: str, *args: str) -> str:
+    try:
+        r = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, encoding="utf-8")
+    except OSError:
+        return ""
+    return r.stdout.strip() if r.returncode == 0 else ""
+
+
+@functools.lru_cache(maxsize=None)
+def checkout(path: str) -> tuple[str, str, str] | None:
+    """(repository, owner/repository or "", branch or "") of the checkout that holds a path.
+
+    A removed worktree is found by its name: <repository folder>-<topic>, on the branch <topic> (D-49)."""
+    target = pathlib.Path(native(path))
+    if not target.is_absolute():
+        return None
+    gone = None
+    for folder in (target, *target.parents):
+        if not folder.exists():
+            gone = folder
+            continue
+        if gone and folder == gone.parent:
+            for sibling in sorted(folder.iterdir(), key=lambda p: -len(p.name)):
+                if gone.name.startswith(sibling.name + "-") and (sibling / ".git").exists():
+                    name, slug, _ = checkout(str(sibling))
+                    return name, slug, gone.name[len(sibling.name) + 1:]
+        if (folder / ".git").exists():
+            url = git(str(folder), "remote", "get-url", "origin").rstrip("/").removesuffix(".git")
+            parts = re.split(r"[/:]", url)
+            github = "github.com" in url and len(parts) >= 2
+            name = (parts[-1] if url else folder.name).lower()  # as Claude Code's own telemetry writes it
+            return name, "/".join(parts[-2:]) if github else "", git(str(folder), "branch", "--show-current")
+    return None
+
+
+def worked_in(blocks: list[dict]) -> tuple[str, str, str] | None:
+    """The checkout an agent changed or ran commands in, from its tool calls; None when it names none."""
+    weight: dict[tuple, int] = {}
+    for block in blocks:
+        given = block.get("input") or {}
+        paths = []
+        if block.get("name") in ("Edit", "Write", "NotebookEdit"):
+            paths = [(given.get("file_path") or given.get("notebook_path"), 3)]
+        elif block.get("name") in ("Bash", "PowerShell"):
+            found = re.findall(r"(?:\bcd|\bgit -C|\bSet-Location)[ \t]+(\"[^\"\n]+\"|'[^'\n]+'|[^\s\"';&|]+)",
+                               str(given.get("command", "")))
+            paths = [(p.strip("\"'"), 1) for p in found]
+        for path, value in paths:
+            if path and (place := checkout(path)):
+                weight[place] = weight.get(place, 0) + value
+    return max(weight, key=weight.get) if weight else None
+
+
+# Logs -------------------------------------------------------------------------------------------
+
+def local_day(timestamp: str) -> str:
+    return dt.datetime.fromisoformat(timestamp.replace("Z", "+00:00")).astimezone().date().isoformat()
+
+
+def records(path: pathlib.Path):
+    with open(path, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            try:
+                record = json.loads(line)
+            except ValueError:  # a line still being written
+                continue
+            if isinstance(record, dict) and record.get("type") in ("assistant", "user"):
+                yield record
+
+
+def result_bytes(content) -> int:
+    """The text a tool gave back to the model; images are not text."""
+    if isinstance(content, str):
+        return len(content.encode("utf-8", "replace"))
+    return sum(result_bytes(b.get("text", "")) for b in content or [] if isinstance(b, dict))
+
+
+def ingest_file(db: sqlite3.Connection, path: pathlib.Path, config: str) -> None:
+    """Add one log file: a main session, or one subagent. Running it again changes nothing."""
+    lines = list(records(path))
+    calls = [b for r in lines if r["type"] == "assistant"
+             for b in r.get("message", {}).get("content", []) if isinstance(b, dict) and b.get("type") == "tool_use"]
+    subagent = "subagents" in path.parts
+    work = worked_in(calls) if subagent else None
+    for record in lines:
+        message = record.get("message") or {}
+        session, ts = record.get("sessionId"), record.get("timestamp")
+        if not session or not ts:
+            continue
+        if work:
+            repo, slug, branch = work
+        else:
+            place = checkout(record.get("cwd") or "")
+            repo, slug = place[:2] if place else (NONE, "")
+            branch = record.get("gitBranch") or ""
+            branch = "" if branch == "HEAD" or not place else branch
+        if slug:
+            db.execute("insert or replace into repo values (?, ?)", (repo, slug))
+        if not subagent:
+            db.execute("insert into session values (?, ?, ?, ?) on conflict(id) do update set "
+                       "started = min(started, excluded.started)",
+                       (session, ts, record.get("entrypoint") or "", config))
+        content = message.get("content")
+        usage = message.get("usage")
+        if record["type"] == "assistant" and usage and message.get("model") != "<synthetic>":
+            # One response is written on several lines, each with the whole usage: count it once.
+            key = f"{message.get('id')}/{record.get('requestId')}"
+            db.execute(
+                "insert into request values (?,?,?,?,?,?,?,?,?,?,?,?) on conflict(key) do update set "
+                + ", ".join(f"{k} = max({k}, excluded.{k})" for k in KINDS) + ", " + PLACE,
+                (key, record.get("requestId"), ts, local_day(ts), session, record.get("agentId") or "",
+                 repo, branch, *(usage.get(k) or 0 for k in USAGE)))
+        for block in content if isinstance(content, list) else []:
+            if not isinstance(block, dict):
+                continue
+            if block.get("type") == "tool_use":
+                name = block.get("name", "")
+                command = first_word(str((block.get("input") or {}).get("command", ""))) \
+                    if name in ("Bash", "PowerShell") else None
+                db.execute("insert into tool values (?,?,?,?,?,?,?,0) on conflict(id) do update set " + PLACE,
+                           (block.get("id"), local_day(ts), session, repo, branch, name, command))
+            elif block.get("type") == "tool_result":
+                db.execute("update tool set bytes = ? where id = ?",
+                           (result_bytes(block.get("content")), block.get("tool_use_id")))
+
+
+def config_folders() -> list[pathlib.Path]:
+    """Every Claude Code config folder with session logs: CLAUDE_CONFIG_DIR, ~/.claude and ~/.claude-*."""
+    home = pathlib.Path.home()
+    folders = [pathlib.Path(os.environ["CLAUDE_CONFIG_DIR"])] if os.environ.get("CLAUDE_CONFIG_DIR") else []
+    folders += [home / ".claude", *sorted(home.glob(".claude-*"))]
+    unique = {os.path.normcase(os.path.abspath(f)): f for f in folders if (f / "projects").is_dir()}
+    return list(unique.values())
+
+
+def export_on(config: str) -> bool:
+    try:
+        with open(os.path.join(config, "settings.json"), encoding="utf-8-sig") as f:
+            return json.load(f).get("env", {}).get("CLAUDE_CODE_ENABLE_TELEMETRY") == "1"
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
+def ingest(db: sqlite3.Connection, folders: list[pathlib.Path]) -> tuple[int, int]:
+    read = failed = 0
+    for folder in folders:
+        # Main sessions first: a subagent's lines then find their session.
+        for path in sorted((folder / "projects").rglob("*.jsonl"), key=lambda p: ("subagents" in p.parts, str(p))):
+            try:
+                ingest_file(db, path, str(folder))
+                read += 1
+            except (OSError, ValueError, TypeError, AttributeError, KeyError):
+                failed += 1
+    db.commit()
+    return read, failed
+
+
+# Merged pull requests ---------------------------------------------------------------------------
+
+def merged_pull_requests(db: sqlite3.Connection, since: str) -> str:
+    """Add the pull requests merged since a day in the repositories the sessions worked in."""
+    if not shutil.which("gh"):
+        return "gh is not installed"
+    failed = []
+    for name, slug in db.execute("select name, slug from repo").fetchall():
+        r = subprocess.run(
+            ["gh", "pr", "list", "-R", slug, "--state", "merged", "--limit", "300", "--search",
+             f"merged:>={since}", "--json", "number,headRefName,mergedAt"],
+            capture_output=True, text=True, encoding="utf-8")
+        if r.returncode:
+            failed.append(name)
+            continue
+        for pr in json.loads(r.stdout or "[]"):
+            db.execute("insert or replace into pr values (?,?,?,?)",
+                       (name, pr["number"], local_day(pr["mergedAt"]), pr["headRefName"]))
+    db.commit()
+    return f"gh could not list: {', '.join(failed)}" if failed else ""
+
+
+# The stack --------------------------------------------------------------------------------------
+
+def stack_events(days: list[str]) -> list[dict]:
+    """The model requests the stack received on these local days. Raises OSError when it does not answer."""
+    events = []
+    for day in days:
+        midnight = dt.datetime.fromisoformat(day).astimezone()
+        start = int(midnight.timestamp()) * 10**9
+        end = int((midnight + dt.timedelta(days=1)).timestamp()) * 10**9
+        while start < end:
+            query = urllib.parse.urlencode({
+                "query": '{service_name="claude-code"} | event_name="api_request"',
+                "start": start, "end": end, "limit": 5000, "direction": "forward"})
+            with urllib.request.urlopen(f"{LOKI}?{query}", timeout=30) as response:
+                streams = json.load(response)["data"]["result"]
+            page = [(int(ts), s["stream"]) for s in streams for ts, _ in s["values"]]
+            events += [{**stream, "day": day, "ns": ns} for ns, stream in page]
+            if len(page) < 5000:
+                break
+            start = max(ns for ns, _ in page) + 1
+    return events
+
+
+def in_logs(query_source: str) -> bool:
+    """Whether a request of this source is also in the session logs. Claude Code's own side requests
+    (session titles, prompt suggestions, web fetch summaries, compaction) are not."""
+    return query_source.startswith(("sdk", "repl_main_thread", "agent:"))
+
+
+def compare(db: sqlite3.Connection, events: list[dict], days: list[str]) -> list[str]:
+    out = ["", "Logs against the stack (tokens; the dashboard panel 'Main session against subagents'):",
+           f"  {'day':10}  {'logs':>9}  {'stack':>9}  {'diff':>6}  {'received':>13}  {'stack only':>10}"]
+    received = {e.get("request_id") for e in events}
+    for day in days:
+        logged = db.execute("select coalesce(sum(input+output+cache_read+cache_write),0), count(*) "
+                            "from request where day = ?", (day,)).fetchone()
+        ids = [r[0] for r in db.execute("select request_id from request where day = ?", (day,))]
+        stack = side = 0
+        for event in (e for e in events if e["day"] == day):
+            tokens = sum(int(event.get(k) or 0) for k in EVENT)
+            if in_logs(event.get("query_source", "")):
+                stack += tokens
+            else:
+                side += tokens
+        if not logged[1] and not stack + side:
+            continue
+        diff = f"{(stack - logged[0]) / logged[0]:+.0%}" if logged[0] else "-"
+        got = f"{sum(i in received for i in ids)}/{logged[1]}"
+        out.append(f"  {day}  {short(logged[0]):>9}  {short(stack):>9}  {diff:>6}  {got:>13}  {short(side):>10}")
+    out.append("  'stack only': side requests Claude Code does not write to the logs (titles, suggestions,")
+    out.append("  web fetch summaries). The dashboard's 'Tokens' total includes them.")
+    return out + not_received(db, received, events, days)
+
+
+def not_received(db: sqlite3.Connection, received: set, events: list[dict], days: list[str]) -> list[str]:
+    """Sessions that are in the logs but, in part or whole, never reached the stack, with the likely reason."""
+    first = db.execute("select value from meta where key = 'stack_first'").fetchone()
+    seen = [e["ns"] for e in events]
+    if seen:
+        oldest = dt.datetime.fromtimestamp(min(seen) / 1e9, dt.timezone.utc).isoformat()
+        first = (min(first[0], oldest) if first else oldest,)
+        db.execute("insert or replace into meta values ('stack_first', ?)", first)
+        db.commit()
+    recent = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S")
+    rows = db.execute(
+        "select r.session, r.request_id, r.input+r.output+r.cache_read+r.cache_write, "
+        "s.started, s.entrypoint, s.config from request r left join session s on s.id = r.session "
+        f"where r.day in ({','.join('?' * len(days))}) and r.ts < ?", (*days, recent)).fetchall()
+    sessions: dict[str, list] = {}
+    for session, request_id, tokens, started, entrypoint, config in rows:
+        s = sessions.setdefault(session, [0, 0, 0, started or "", entrypoint or "?", config or ""])
+        s[1] += 1
+        if request_id not in received:
+            s[0] += 1
+            s[2] += tokens
+    missing = sorted(((s, v) for s, v in sessions.items() if v[0]), key=lambda x: -x[1][2])
+    if not missing:
+        return ["", f"The stack received every request of the {len(sessions)} sessions in these days."]
+    out = ["", f"Sessions the stack did not receive: {len(missing)} of {len(sessions)}"]
+    for session, (lost, total, tokens, started, entrypoint, config) in missing[:10]:
+        if config and not export_on(config):
+            reason = "export is off in this config folder: run setup.py with its CLAUDE_CONFIG_DIR"
+        elif first and started.replace("Z", "+00:00") < first[0]:
+            reason = "started before the export or the stack was on: restart it"
+        elif lost == total:
+            reason = "stack down, or its program read the settings before the export was on: restart it"
+        else:
+            reason = "in part: the stack was down for a time"
+        out.append(f"  {session[:8]}  {entrypoint:13}  {pathlib.Path(config).name or '?':16}  "
+                   f"{lost}/{total} requests, {short(tokens)}  {reason}")
+    if len(missing) > 10:
+        out.append(f"  and {len(missing) - 10} more")
+    return out
+
+
+# Report -----------------------------------------------------------------------------------------
+
+def short(n: float) -> str:
+    for limit, unit in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
+        if n >= limit:
+            return f"{n / limit:.1f}{unit}"
+    return str(int(n))
+
+
+def report(db: sqlite3.Connection, days: list[str]) -> list[str]:
+    where = f"day in ({','.join('?' * len(days))})"
+    rows = db.execute(
+        "select day, repo, branch, count(distinct session), count(distinct nullif(agent, '')), count(*), "
+        "sum(input), sum(output), sum(cache_read), sum(cache_write), "
+        "sum(case when agent <> '' then input+output+cache_read+cache_write else 0 end), "
+        "avg(input+cache_read+cache_write), max(input+cache_read+cache_write) "
+        f"from request where {where} group by day, repo, branch order by day, repo, branch", days).fetchall()
+    merged: dict[tuple, int] = {}
+    for key in db.execute(f"select day, repo, branch from pr where {where}", days):
+        merged[key] = merged.get(key, 0) + 1
+    head = (f"  {'repository @ branch':44} {'sess':>4} {'sub':>4} {'req':>5} {'input':>7} {'output':>7} "
+            f"{'c.read':>7} {'c.write':>7} {'total':>7} {'subag%':>6} {'ctx avg':>7} {'ctx max':>7} {'PRs':>3}")
+    out = []
+    for day in days:
+        of_day = [r for r in rows if r[0] == day]
+        pulls = sum(n for k, n in merged.items() if k[0] == day)
+        if not of_day:
+            if pulls:
+                out += ["", f"{day}: no tokens in the logs, {pulls} merged pull requests"]
+                merged = {k: n for k, n in merged.items() if k[0] != day}
+            continue
+        total = sum(sum(r[6:10]) for r in of_day)
+        out += ["", f"{day}: {short(total)} tokens, {sum(r[5] for r in of_day)} requests, "
+                    f"{pulls} merged pull requests", head]
+        for _, repo, branch, sessions, agents, requests, *tokens, sub, average, largest in of_day:
+            all_tokens = sum(tokens)
+            name = f"{repo} @ {branch or '-'}"
+            out.append(f"  {name[:44]:44} {sessions:>4} {agents:>4} {requests:>5} "
+                       + " ".join(f"{short(t):>7}" for t in (*tokens, all_tokens))
+                       + f" {sub / all_tokens if all_tokens else 0:>6.0%} {short(average):>7} {short(largest):>7} "
+                         f"{merged.pop((day, repo, branch), 0):>3}")
+        rest = sorted((repo, branch, n) for (d, repo, branch), n in merged.items() if d == day)
+        if rest:
+            out.append("  merged, no tokens that day: " + ", ".join(f"{r} @ {b}" for r, b, _ in rest[:8])
+                       + (f" and {len(rest) - 8} more" if len(rest) > 8 else ""))
+    tools = db.execute(f"select name, count(*), sum(bytes), max(bytes) from tool where {where} "
+                       "group by name order by 3 desc limit 10", days).fetchall()
+    if tools:
+        out += ["", "Text returned by each tool (all days shown):"]
+        out += [f"  {name[:44]:44} {calls:>5} calls {short(size or 0):>7}B  largest {short(largest or 0):>6}B"
+                for name, calls, size, largest in tools]
+    commands = db.execute(f"select command, count(*), sum(bytes) from tool where {where} and command is not null "
+                          "group by command order by 3 desc limit 12", days).fetchall()
+    if commands:
+        out += ["", "Commands by first word (after a leading cd), most text first:"]
+        out += [f"  {word:24} {calls:>5} calls {short(size or 0):>7}B" for word, calls, size in commands]
+    return out
+
+
+def open_db(path: str) -> sqlite3.Connection:
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    db = sqlite3.connect(path)
+    db.executescript(SCHEMA)
+    return db
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Summarise Claude Code's local session logs.")
+    parser.add_argument("--days", type=int, default=7, help="days to show, today included (default 7)")
+    parser.add_argument("--config", action="append", help="a Claude Code config folder (default: all found)")
+    parser.add_argument("--db", default=os.path.join(os.path.expanduser("~"), ".claude-usage", "usage.db"))
+    parser.add_argument("--no-gh", action="store_true", help="do not ask GitHub for merged pull requests")
+    parser.add_argument("--no-stack", action="store_true", help="do not compare with the local stack")
+    args = parser.parse_args()
+
+    folders = [pathlib.Path(f) for f in args.config] if args.config else config_folders()
+    folders = [f for f in folders if (f / "projects").is_dir()]
+    if not folders:
+        print("usage: no config folder with session logs (projects/); name one with --config", file=sys.stderr)
+        return 1
+    db = open_db(args.db)
+    started = time.monotonic()
+    read, failed = ingest(db, folders)
+    today = dt.date.today()
+    days = [(today - dt.timedelta(days=n)).isoformat() for n in range(max(args.days, 1) - 1, -1, -1)]
+    note = "" if args.no_gh else merged_pull_requests(db, days[0])
+    out = [f"Read {read} log files in {len(folders)} config folders ({time.monotonic() - started:.0f} s); "
+           f"totals in {args.db}"]
+    if failed:
+        out.append(f"  {failed} log files could not be read: their numbers are missing")
+    if note:
+        out.append(f"  merged pull requests are incomplete: {note}")
+    out += report(db, days)
+    if not args.no_stack:
+        recent = days[-LOKI_DAYS:]
+        try:
+            out += compare(db, stack_events(recent), recent)
+        except (OSError, ValueError, KeyError) as e:
+            out += ["", f"The stack was not compared, it did not answer: {type(e).__name__}"]
+    print("\n".join(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -23,6 +23,10 @@ processors:
       - { key: user.account_uuid, action: delete }
       - { key: user.account_id, action: delete }
       - { key: organization.id, action: delete }
+      # The repository's name stays; its owner can be a person, and folder paths hold user names.
+      - { key: vcs.owner.name, action: delete }
+      - { key: vcs.repository.url.full, action: delete }
+      - { key: workspace.host_paths, action: delete }
   attributes/privacy:
     actions:
       - { key: user.email, action: delete }
@@ -35,6 +39,9 @@ processors:
       - { key: response, action: delete }
       - { key: tool_input, action: delete }
       - { key: tool_parameters, action: delete }
+      - { key: vcs.owner.name, action: delete }
+      - { key: vcs.repository.url.full, action: delete }
+      - { key: workspace.host_paths, action: delete }
   batch: {}
 
 exporters:

@@ -27,6 +27,9 @@ EXPORT = {
     # Prometheus takes running totals, not differences.
     "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE": "cumulative",
     "OTEL_METRICS_INCLUDE_ACCOUNT_UUID": "false",
+    # The repository of the session's folder, from its origin remote, on metrics and events: a
+    # worktree counts under its repository. The branch is not sent; usage.py reads it from the logs.
+    "OTEL_METRICS_INCLUDE_REPOSITORY": "true",
     "OTEL_LOG_USER_PROMPTS": "0",
     "OTEL_LOG_ASSISTANT_RESPONSES": "0",
     "OTEL_LOG_TOOL_DETAILS": "0",

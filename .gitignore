@@ -4,3 +4,6 @@
 # Personal Claude Code files
 .claude/settings.local.json
 CLAUDE.local.md
+
+# Python caches of the script tests
+__pycache__/

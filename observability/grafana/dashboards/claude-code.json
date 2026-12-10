@@ -855,7 +855,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "count by (repository) (sum by (repository, session_id) (count_over_time({service_name=\"claude-code\"} | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" [$__range])))",
+          "expr": "count by (repository) (sum by (repository, session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name!=\"\" | label_format repository=\"{{ .vcs_repository_name }}\" [$__range]))) or label_replace(count(sum by (session_id) (count_over_time({service_name=\"claude-code\"} [$__range])) unless sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name!=\"\" [$__range]))), \"repository\", \"(not labelled)\", \"\", \"\")",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "{{repository}}"

@@ -13,11 +13,12 @@
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "query": "label_values(vcs_repository_name)",
-        "definition": "label_values(vcs_repository_name)",
+        "query": "query_result(label_replace(label_replace(label_replace(count by (vcs_repository_name) (last_over_time(claude_code_token_usage_tokens_total[$__range])), \"value\", \"$1\", \"vcs_repository_name\", \"(.+)\"), \"value\", \"^$\", \"vcs_repository_name\", \"^$\"), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\"))",
+        "definition": "query_result(label_replace(label_replace(label_replace(count by (vcs_repository_name) (last_over_time(claude_code_token_usage_tokens_total[$__range])), \"value\", \"$1\", \"vcs_repository_name\", \"(.+)\"), \"value\", \"^$\", \"vcs_repository_name\", \"^$\"), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\"))",
         "includeAll": true,
         "allValue": ".*",
         "multi": false,
+        "regex": "/value=\"(?<value>[^\"]+)\".*vcs_repository_name=\"(?<text>[^\"]+)\"/",
         "refresh": 2,
         "sort": 1,
         "current": {
@@ -56,7 +57,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cost_usd [$__range]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cost_usd [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": ""
@@ -98,7 +99,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_creation_tokens [$__range]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_creation_tokens [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": ""
@@ -139,7 +140,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "count(sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" [$__range])))",
+          "expr": "count(sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" [$__range])) unless (sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name!=\"\" [$__range])) unless sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | vcs_repository_name!=\"\" [$__range]))))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": ""
@@ -180,7 +181,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__range])) / (sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_creation_tokens [$__range])))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__range])) / (sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_creation_tokens [$__range])))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": ""
@@ -222,7 +223,7 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum(max_over_time(claude_code_active_time_seconds_total{vcs_repository_name=~\"$repository\"}[$__range]))",
+          "expr": "sum(max_over_time(claude_code_active_time_seconds_total{vcs_repository_name=~\"${repository:raw}\"}[$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": ""
@@ -264,7 +265,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cost_usd [$__interval]))",
+          "expr": "sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cost_usd [$__interval]))",
           "queryType": "range",
           "legendFormat": "{{model}}"
         }
@@ -307,7 +308,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap input_tokens [$__interval]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap input_tokens [$__interval]))",
           "queryType": "range",
           "legendFormat": "input"
         },
@@ -317,7 +318,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap output_tokens [$__interval]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap output_tokens [$__interval]))",
           "queryType": "range",
           "legendFormat": "output"
         },
@@ -327,7 +328,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__interval]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__interval]))",
           "queryType": "range",
           "legendFormat": "cache read"
         },
@@ -337,7 +338,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_creation_tokens [$__interval]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_creation_tokens [$__interval]))",
           "queryType": "range",
           "legendFormat": "cache creation"
         }
@@ -380,7 +381,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (lane) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cost_usd [$__range]))",
+          "expr": "sum by (lane) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cost_usd [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "{{lane}}"
@@ -453,7 +454,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap input_tokens [$__range])) + sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap output_tokens [$__range])) + sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__range])) + sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | unwrap cache_creation_tokens [$__range]))",
+          "expr": "sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap input_tokens [$__range])) + sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap output_tokens [$__range])) + sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_read_tokens [$__range])) + sum by (model) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cache_creation_tokens [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "{{model}}"
@@ -526,7 +527,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (tool_name) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"tool_result\" | success=\"false\" [$__range]))",
+          "expr": "sum by (tool_name) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"tool_result\" | success=\"false\" [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "{{tool_name}}"
@@ -599,7 +600,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "avg_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
+          "expr": "avg_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
           "queryType": "range",
           "legendFormat": "main, average"
         },
@@ -609,7 +610,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "max_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
+          "expr": "max_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
           "queryType": "range",
           "legendFormat": "main, largest"
         },
@@ -619,7 +620,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "avg_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
+          "expr": "avg_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
           "queryType": "range",
           "legendFormat": "subagents, average"
         },
@@ -629,7 +630,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "max_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
+          "expr": "max_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__interval]) by (service_name)",
           "queryType": "range",
           "legendFormat": "subagents, largest"
         }
@@ -668,7 +669,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap cache_creation_tokens [$__range]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"sdk|repl_main_thread.*\" | unwrap cache_creation_tokens [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "main"
@@ -679,7 +680,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap cache_creation_tokens [$__range]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source=~\"agent:.*\" | unwrap cache_creation_tokens [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "subagents"
@@ -690,7 +691,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap cache_creation_tokens [$__range]))",
+          "expr": "sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap input_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap output_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap cache_read_tokens [$__range])) + sum (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | query_source!~\"sdk|repl_main_thread.*|agent:.*\" | unwrap cache_creation_tokens [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "other"
@@ -734,7 +735,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (tool_name) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"tool_result\" | unwrap tool_result_size_bytes [$__range]))",
+          "expr": "sum by (tool_name) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"tool_result\" | unwrap tool_result_size_bytes [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "{{tool_name}}"
@@ -807,7 +808,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (repository) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap input_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap output_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap cache_read_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap cache_creation_tokens [$__range]))",
+          "expr": "sum by (repository) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap input_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap output_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap cache_read_tokens [$__range])) + sum by (repository) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format repository=\"{{ if .vcs_repository_name }}{{ .vcs_repository_name }}{{ else }}(not labelled){{ end }}\" | unwrap cache_creation_tokens [$__range]))",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "{{repository}}"
@@ -880,7 +881,7 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "count by (repository) (sum by (repository, session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | vcs_repository_name!=\"\" | label_format repository=\"{{ .vcs_repository_name }}\" [$__range]))) or label_replace(count(sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" [$__range])) unless sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"$repository\" | vcs_repository_name!=\"\" [$__range]))), \"repository\", \"(not labelled)\", \"\", \"\")",
+          "expr": "count by (repository) (sum by (repository, session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | vcs_repository_name!=\"\" | label_format repository=\"{{ .vcs_repository_name }}\" [$__range]))) or label_replace(count(sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" [$__range])) unless sum by (session_id) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name!=\"\" [$__range]))), \"repository\", \"(not labelled)\", \"\", \"\")",
           "queryType": "instant",
           "instant": true,
           "legendFormat": "{{repository}}"

@@ -362,8 +362,8 @@
     {
       "id": 8,
       "type": "table",
-      "title": "Cost by lane",
-      "description": "",
+      "title": "Cost by source",
+      "description": "What the requests were for: the main session, each kind of subagent, and the requests Claude Code makes by itself.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -381,10 +381,19 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "sum by (lane) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | unwrap cost_usd [$__range]))",
+          "expr": "sum by (source) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format source=\"{{ if or (eq .query_source \\\"sdk\\\") (hasPrefix \\\"repl_main_thread\\\" .query_source) }}main session{{ else if hasPrefix \\\"agent:\\\" .query_source }}subagent: {{ regexReplaceAll \\\"^agent:(builtin:)?\\\" .query_source \\\"\\\" }}{{ else if eq .query_source \\\"compact\\\" }}compaction{{ else if eq .query_source \\\"prompt_suggestion\\\" }}prompt suggestions{{ else if eq .query_source \\\"generate_session_title\\\" }}session titles{{ else if eq .query_source \\\"web_fetch_apply\\\" }}web fetch summaries{{ else }}{{ .query_source }}{{ end }}\" | unwrap cost_usd [$__range]))",
           "queryType": "instant",
-          "instant": true,
-          "legendFormat": "{{lane}}"
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "sum by (source) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format source=\"{{ if or (eq .query_source \\\"sdk\\\") (hasPrefix \\\"repl_main_thread\\\" .query_source) }}main session{{ else if hasPrefix \\\"agent:\\\" .query_source }}subagent: {{ regexReplaceAll \\\"^agent:(builtin:)?\\\" .query_source \\\"\\\" }}{{ else if eq .query_source \\\"compact\\\" }}compaction{{ else if eq .query_source \\\"prompt_suggestion\\\" }}prompt suggestions{{ else if eq .query_source \\\"generate_session_title\\\" }}session titles{{ else if eq .query_source \\\"web_fetch_apply\\\" }}web fetch summaries{{ else }}{{ .query_source }}{{ end }}\" [$__range]))",
+          "queryType": "instant",
+          "instant": true
         }
       ],
       "fieldConfig": {
@@ -405,6 +414,22 @@
                 "value": 2
               }
             ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
           }
         ]
       },
@@ -419,14 +444,19 @@
       },
       "transformations": [
         {
+          "id": "merge",
+          "options": {}
+        },
+        {
           "id": "organize",
           "options": {
             "excludeByName": {
               "Time": true
             },
             "renameByName": {
-              "lane": "Lane",
-              "Value #A": "Cost"
+              "source": "Source",
+              "Value #A": "Cost",
+              "Value #B": "Requests"
             }
           }
         }
@@ -579,6 +609,137 @@
       ]
     },
     {
+      "id": 16,
+      "type": "table",
+      "title": "Sessions by cost",
+      "description": "One row per session, its subagents included. Largest context: input, cache read and cache write of its biggest request. A session that stays large costs more on every request: start a new one per task, or compact it.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 24,
+        "h": 8
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "((sum by (session, repository) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | vcs_repository_name!=\"\" | label_format session=\"{{ trunc 8 .session_id }}\", repository=\"{{ .vcs_repository_name }}\" [$__range]))) * 0 or (label_replace(sum by (session) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format session=\"{{ trunc 8 .session_id }}\" [$__range])) unless sum by (session) (sum by (session, repository) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | vcs_repository_name!=\"\" | label_format session=\"{{ trunc 8 .session_id }}\", repository=\"{{ .vcs_repository_name }}\" [$__range]))), \"repository\", \"(not labelled)\", \"\", \"\")) * 0) + on (session) group_left () (sum by (session) (sum_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format session=\"{{ trunc 8 .session_id }}\" | unwrap cost_usd [$__range])))",
+          "queryType": "instant",
+          "instant": true
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "((sum by (session, repository) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | vcs_repository_name!=\"\" | label_format session=\"{{ trunc 8 .session_id }}\", repository=\"{{ .vcs_repository_name }}\" [$__range]))) * 0 or (label_replace(sum by (session) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format session=\"{{ trunc 8 .session_id }}\" [$__range])) unless sum by (session) (sum by (session, repository) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | vcs_repository_name!=\"\" | label_format session=\"{{ trunc 8 .session_id }}\", repository=\"{{ .vcs_repository_name }}\" [$__range]))), \"repository\", \"(not labelled)\", \"\", \"\")) * 0) + on (session) group_left () (sum by (session) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format session=\"{{ trunc 8 .session_id }}\" [$__range])))",
+          "queryType": "instant",
+          "instant": true
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "((sum by (session, repository) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | vcs_repository_name!=\"\" | label_format session=\"{{ trunc 8 .session_id }}\", repository=\"{{ .vcs_repository_name }}\" [$__range]))) * 0 or (label_replace(sum by (session) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format session=\"{{ trunc 8 .session_id }}\" [$__range])) unless sum by (session) (sum by (session, repository) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | vcs_repository_name!=\"\" | label_format session=\"{{ trunc 8 .session_id }}\", repository=\"{{ .vcs_repository_name }}\" [$__range]))), \"repository\", \"(not labelled)\", \"\", \"\")) * 0) + on (session) group_left () (max_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"api_request\" | label_format session=\"{{ trunc 8 .session_id }}\" | label_format context_tokens=\"{{ add .input_tokens .cache_read_tokens .cache_creation_tokens }}\" | unwrap context_tokens [$__range]) by (session))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Largest context"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Cost",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "session": "Session",
+              "repository": "Repository",
+              "Value #A": "Cost",
+              "Value #B": "Requests",
+              "Value #C": "Largest context"
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": 11,
       "type": "timeseries",
       "title": "Context size per request",
@@ -589,7 +750,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 19,
+        "y": 27,
         "w": 16,
         "h": 8
       },
@@ -658,7 +819,7 @@
       },
       "gridPos": {
         "x": 16,
-        "y": 19,
+        "y": 27,
         "w": 8,
         "h": 8
       },
@@ -761,7 +922,7 @@
       },
       "gridPos": {
         "x": 0,
-        "y": 27,
+        "y": 35,
         "w": 8,
         "h": 8
       },
@@ -834,7 +995,7 @@
       },
       "gridPos": {
         "x": 8,
-        "y": 27,
+        "y": 35,
         "w": 10,
         "h": 8
       },
@@ -907,7 +1068,7 @@
       },
       "gridPos": {
         "x": 18,
-        "y": 27,
+        "y": 35,
         "w": 6,
         "h": 8
       },

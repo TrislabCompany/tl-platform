@@ -18,7 +18,7 @@ python check.py --wait 90
 python claude-code/setup.py            # switch Claude Code's export on; new sessions only
 ```
 
-Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for today. The **Repository** list at the top limits every panel to one repository; **(not labelled)** is what arrived without a repository name, so the choices add up to **All**.
+Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for today. The **Repository** list at the top limits every panel to one repository; **(not labelled)** is what arrived without a repository name, so the choices add up to **All**. **Cost by source** splits the cost into the main session, each kind of subagent and the requests Claude Code makes by itself. **Sessions by cost** lists every session with its cost, requests and largest context.
 
 `python claude-code/setup.py --off` switches the export off. `docker compose down` stops the stack and keeps the data; `down -v` deletes it. The containers start again with Docker.
 

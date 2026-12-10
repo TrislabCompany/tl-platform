@@ -14,6 +14,7 @@ The same block starts the `AGENTS.md` of every Trislab repository, so an agent i
   - the stamp templates, such as `aca-app`, with their building blocks and generators;
   - the reusable app workflows `app-ci`, `app-deploy`, `app-release` and `app-promote`;
   - the platform's own images.
+  - the local telemetry stack for developer computers (`observability/`).
 - **Never contains:** live state or credentials; anything applied from here; framework or product code; customer names.
 - **A change goes elsewhere when it is:**
   - using a module (a landing zone, a stamp, a hostname, a repository, an Environment): `tl-cloud-infrastructure`;
@@ -37,6 +38,7 @@ The same block starts the `AGENTS.md` of every Trislab repository, so an agent i
 | `blocks/<block>/` | Building blocks the stamp templates use by relative path | Not on their own: with the template that uses them |
 | `.github/workflows/app-*.yml` | The reusable app workflows `app-ci.yml`, `app-deploy.yml`, `app-release.yml`, `app-promote.yml` (spec 13 section 9) | `app-workflows/vX.Y.Z`, tested first as `app-workflows/vX.Y.Z-rc.<n>` |
 | `images/<image>/` | The platform's own container images, such as `platform-placeholder`; built by their workflow on a tag | `<image>/vX.Y.Z` |
+| `observability/` | The local telemetry stack: Docker Compose with the OpenTelemetry Collector, Prometheus, Loki, Tempo and Grafana, and the script that switches on Claude Code's export. Its `README.md` says how to start it | Not released |
 | `renovate/default.json` | The Renovate preset every Trislab repository extends (`github>TrislabCompany/tl-platform//renovate/default`): weekly grouped updates, digests pinned, security updates at once, auto-merge once a person approves | Read from `main` by Renovate |
 | `.github/workflows/check.yml` | The required check `check` on every PR | Not released |
 | `.claude/rules/` | The coding rules, loaded by path (below) | Not released |

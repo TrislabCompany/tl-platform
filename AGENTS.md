@@ -75,7 +75,7 @@ How agent sessions and subagents work across the Trislab repositories (D-49, `c:
 4. Read them from your worktree, not from memory or another repository: each repository has its own.
 5. A rule or skill that no longer matches the code is fixed in the same pull request. If another repository has the same rule, say so in the pull request.
 
-**Before you open a pull request,** and before you push to one that is open, run `python c:/tl/tl-product-ideas/scripts/product.py precheck` in your worktree. It runs what CI runs on your changes: Markdown lint, formatting, lint rules, action pins, the template manifest. Fix every failure, also an older one in a file you touched, because CI checks the whole file. Then run this repository's tests. Anything it reports as not run, run another way or name in the pull request.
+**Before you open a pull request,** and before you push to one that is open, run this repository's own precheck in your worktree: `python .github/scripts/precheck.py`. It runs what this repository's CI runs on your changes without building or testing them, Markdown lint included. Fix every failure, also an older one in a file you touched, because CI checks the whole file. Then run this repository's tests. Anything it reports as not run, run another way or name in the pull request. When CI gains or changes a check of this kind, change the precheck in the same pull request.
 
 | Topic | Rule |
 | --- | --- |
@@ -121,6 +121,7 @@ actionlint
 python3 .github/scripts/check-pins.py      # every uses: pinned by full SHA, with the version in a comment
 shellcheck .github/scripts/*.sh
 python3 .github/scripts/check-skills.py
+python3 .github/scripts/precheck.py      # before a pull request: these checks and Markdown lint, on what changed
 python3 -m unittest discover -s .github/scripts -p 'test_*.py'
 ```
 

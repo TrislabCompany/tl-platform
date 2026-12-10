@@ -1,0 +1,10 @@
+# Nothing is scraped: the collector pushes the metrics (--web.enable-otlp-receiver).
+otlp:
+  promote_resource_attributes:
+    - service.name
+    - host
+    - lane
+    - stage
+storage:
+  tsdb:
+    out_of_order_time_window: 30m

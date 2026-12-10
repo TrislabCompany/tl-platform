@@ -67,9 +67,9 @@ It reads the logs of every config folder it finds (`CLAUDE_CONFIG_DIR`, `~/.clau
 - the text each tool returned, and commands by their first word;
 - per day, the logs' tokens against the stack's, and the sessions the stack did not receive.
 
-The totals go to `~/.claude-usage/usage.db` (`--db`), outside any repository, and stay after Claude Code deletes the logs. Claude Code keeps logs for 30 days by default, so run it at least that often. The file holds ids, times, counts, tool, repository and branch names, and the first word of commands. A word that does not look like a program name is not kept.
+The totals go to `~/.claude-usage/usage.db` (`--db`), outside any repository, and stay after Claude Code deletes the logs. Claude Code keeps logs for 30 days by default, so run it at least that often. The file holds ids, times, counts, tool, repository, branch and config folder names, and the first word of commands, and no path. A word that does not look like a program name is not kept.
 
-- **Repository and branch** come from each log line's folder and branch. A subagent counts in the checkout it changed or ran commands in, if its tool calls name one: workers start in the orchestrator's folder and build in a worktree. A removed worktree `<repository>-<topic>` counts as branch `<topic>` of that repository.
+- **Repository and branch** come from each log line's folder and branch. A subagent counts in the checkout it changed or ran commands in, if its tool calls name one: workers start in the orchestrator's folder and build in a worktree. A removed worktree `<repository>-<topic>` counts as branch `<topic>` of that repository. The branch is the one the log line names; for a subagent that worked in another checkout than it started in, it is the one checked out when it was first counted, and a later run does not replace it.
 - **Merged pull requests** are every one merged in the repositories the sessions worked in, asked from GitHub with `gh` (`--no-gh` skips it).
 - **Not in the logs:** the requests Claude Code makes on the side (session titles, prompt suggestions, web fetch summaries). Only the stack counts them.
 - Logs of other computers and cloud sessions are not read.

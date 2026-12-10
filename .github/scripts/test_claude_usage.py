@@ -3,12 +3,14 @@
 The logs here are made up; no line comes from a real session.
 """
 
+import datetime as dt
 import importlib.util
 import json
 import pathlib
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 
 PATH = pathlib.Path(__file__).resolve().parents[2] / "observability" / "claude-code" / "usage.py"
 SPEC = importlib.util.spec_from_file_location("claude_usage", PATH)
@@ -53,6 +55,52 @@ class FirstWordTest(unittest.TestCase):
         for command in ('TOKEN="abc def" curl x', "TOKEN=$(cat file) curl x", "$env:KEY = 'abc'",
                         "ghp_A1b2C3d4E5f6G7h8", "'quoted' arg", "Passw0rd!", "x1234y", "", "PASSWORD=secretvalue"):
             self.assertEqual(usage.first_word(command), "(other)", command)
+
+
+class Clocks(dt.tzinfo):
+    """Summer time until 2026-10-25 03:00, as in Ljubljana; made here, so that no time zone data is needed."""
+
+    def utcoffset(self, moment):
+        return dt.timedelta(hours=2 if moment.replace(tzinfo=None) < dt.datetime(2026, 10, 25, 3) else 1)
+
+    def dst(self, moment):
+        return self.utcoffset(moment) - dt.timedelta(hours=1)
+
+
+class DayTest(unittest.TestCase):
+    def test_a_day_ends_at_the_next_local_midnight(self):
+        hours = {day: (end - start) / 3600 / 10**9
+                 for day in ("2026-10-24", "2026-10-25")
+                 for start, end in [usage.day_bounds(day, Clocks())]}
+        self.assertEqual(hours, {"2026-10-24": 24, "2026-10-25": 25})
+
+
+class RepositoryTest(unittest.TestCase):
+    def test_keeps_a_name_and_never_a_path(self):
+        for url, expected in {
+            "https://github.com/Example/tl-sample.git": ("tl-sample", "Example/tl-sample"),
+            "git@github.com:Example/tl-sample": ("tl-sample", "Example/tl-sample"),
+            "C:\\Users\\someone\\code\\tl-sample.git": ("tl-sample", ""),
+            "C:\\Users\\someone\\github.com\\tl-sample\\": ("tl-sample", ""),
+            "/home/someone/tl-sample/.git": ("tl-sample", ""),
+            "": ("", ""),
+        }.items():
+            self.assertEqual(usage.repository(url), expected, url)
+
+
+class MergedPullRequestTest(unittest.TestCase):
+    def test_says_when_the_list_is_cut(self):
+        db = usage.sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript(usage.SCHEMA)
+        db.execute("insert into repo values ('tl-sample', 'Example/tl-sample')")
+        pulls = [{"number": n, "headRefName": "topic", "mergedAt": TS} for n in range(3)]
+        done = subprocess.CompletedProcess([], 0, stdout=json.dumps(pulls))
+        with mock.patch.object(usage.shutil, "which", return_value="gh"), \
+                mock.patch.object(usage.subprocess, "run", return_value=done):
+            self.assertEqual(usage.merged_pull_requests(db, DAY), "")
+            with mock.patch.object(usage, "PR_LIMIT", 3):
+                self.assertIn("cut at 3 in tl-sample", usage.merged_pull_requests(db, DAY))
 
 
 class IngestTest(unittest.TestCase):
@@ -113,6 +161,31 @@ class IngestTest(unittest.TestCase):
         self.ingest()
         self.assertEqual(self.rows("select distinct repo, branch from request"), [("tl-sample", "main")])
 
+    def test_a_subagent_keeps_the_branch_its_log_names_and_the_one_already_stored(self):
+        def on(branch):
+            subprocess.run(["git", "-C", str(self.repo), "symbolic-ref", "HEAD", "refs/heads/" + branch], check=True)
+            usage.checkout.cache_clear()
+            self.ingest()
+
+        edit = call("t8", "Edit", file_path=str(self.repo / "a.py"))
+        write(self.logs / "session-1" / "subagents" / "agent-a.jsonl",
+              [response("r8", [edit], str(self.repo), agentId="a", gitBranch="then")])
+        write(self.logs / "session-1" / "subagents" / "agent-b.jsonl",
+              [response("r9", [call("t9", "Edit", file_path=str(self.repo / "a.py"))], str(self.root), agentId="b")])
+        on("first")
+        on("later")
+        self.assertEqual(self.rows("select agent, branch from request order by agent"), [("a", "then"), ("b", "first")])
+        self.assertEqual(self.rows("select id, branch from tool order by id"), [("t8", "then"), ("t9", "first")])
+
+    def test_the_totals_hold_no_path(self):
+        subprocess.run(["git", "-C", str(self.repo), "remote", "set-url", "origin", str(self.repo)], check=True)
+        write(self.logs / "session-1.jsonl", [
+            response("r10", [call("t10", "Bash", command=f"{self.repo.as_posix()}/run.sh")], str(self.repo))])
+        self.ingest()
+        self.assertEqual(self.rows("select config_name from session"), [("config",)])
+        self.assertEqual(self.rows("select repo from request"), [("tl-sample",)])
+        self.assertNotIn(self.root.name, "\n".join(self.db.iterdump()))
+
     def test_a_folder_outside_a_repository_has_none(self):
         write(self.logs / "session-1.jsonl", [response("r3", [], str(self.root))])
         self.ingest()
@@ -128,7 +201,7 @@ class IngestTest(unittest.TestCase):
                    "cache_creation_tokens": "4"},
                   {"request_id": "side", "day": day, "ns": 1_700_000_001 * 10**9,
                    "query_source": "prompt_suggestion", "input_tokens": "5"}]
-        text = "\n".join(usage.compare(self.db, events, [day]))
+        text = "\n".join(usage.compare(self.db, events, [day], [self.root / "config"]))
         self.assertIn("1/2", text)
         self.assertIn("-50%", text)
         self.assertIn("1 of 2", text)

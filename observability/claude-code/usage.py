@@ -6,8 +6,8 @@ the local telemetry stack.
                                               [--no-gh] [--no-stack]
 
 The totals are added to a SQLite file outside the repository (~/.claude-usage/usage.db), so they stay
-after Claude Code deletes the logs. It holds ids, times, counts, tool names, repository and branch
-names, and the first word of commands: never a prompt, an answer, a file or a full command.
+after Claude Code deletes the logs. It holds ids, times, counts, tool, repository, branch and config
+folder names, and the first word of commands: never a prompt, an answer, a full command or a path.
 
 Standard library only. Uses git (repository names) and gh (merged pull requests) when installed.
 Exit code 1 when no session log folder is found.
@@ -33,17 +33,21 @@ LOKI_DAYS = 30  # observability/loki.yaml keeps events this long
 KINDS = ("input", "output", "cache_read", "cache_write")
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 EVENT = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
+GITHUB = re.compile(r"(?:(?:https?|ssh|git)://)?(?:[^/@\\]+@)?github\.com(?::\d+)?[:/]([^/\\]+)/([^/\\]+)")
+PR_LIMIT = 1000  # the most GitHub's search returns
 NONE = "(none)"
-# A later scan moves a row to where the agent has worked since; one that finds no checkout does not.
+# A later scan moves a row to another repository the agent has worked in since. It never replaces the
+# branch stored for the same repository, and one that finds no checkout changes nothing.
 PLACE = (f"repo = case when excluded.repo = '{NONE}' then repo else excluded.repo end, "
-         f"branch = case when excluded.repo = '{NONE}' then branch else excluded.branch end")
+         f"branch = case when excluded.repo = '{NONE}' or (excluded.repo = repo and branch <> '') "
+         "then branch else excluded.branch end")
 
 SCHEMA = """
 create table if not exists request (key text primary key, request_id text, ts text, day text, session text,
     agent text, repo text, branch text, input int, output int, cache_read int, cache_write int);
 create table if not exists tool (id text primary key, day text, session text, repo text, branch text,
     name text, command text, bytes int);
-create table if not exists session (id text primary key, started text, entrypoint text, config text);
+create table if not exists session (id text primary key, started text, entrypoint text, config_name text);
 create table if not exists repo (name text primary key, slug text);
 create table if not exists pr (repo text, number int, day text, branch text, primary key (repo, number));
 create table if not exists meta (key text primary key, value text);
@@ -96,6 +100,15 @@ def git(folder: str, *args: str) -> str:
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def repository(url: str) -> tuple[str, str]:
+    """(name, owner/name on GitHub or "") of an origin remote: a URL, or a folder on this computer,
+    of which only the last part is kept."""
+    url = url.rstrip("/\\").removesuffix(".git").rstrip("/\\")
+    if match := GITHUB.fullmatch(url):
+        return match[2], f"{match[1]}/{match[2]}"
+    return re.split(r"[/\\:]", url)[-1], ""
+
+
 @functools.lru_cache(maxsize=None)
 def checkout(path: str) -> tuple[str, str, str] | None:
     """(repository, owner/repository or "", branch or "") of the checkout that holds a path.
@@ -115,11 +128,9 @@ def checkout(path: str) -> tuple[str, str, str] | None:
                     name, slug, _ = checkout(str(sibling))
                     return name, slug, gone.name[len(sibling.name) + 1:]
         if (folder / ".git").exists():
-            url = git(str(folder), "remote", "get-url", "origin").rstrip("/").removesuffix(".git")
-            parts = re.split(r"[/:]", url)
-            github = "github.com" in url and len(parts) >= 2
-            name = (parts[-1] if url else folder.name).lower()  # as Claude Code's own telemetry writes it
-            return name, "/".join(parts[-2:]) if github else "", git(str(folder), "branch", "--show-current")
+            name, slug = repository(git(str(folder), "remote", "get-url", "origin"))
+            # Lower case, as Claude Code's own telemetry writes it.
+            return (name or folder.name).lower(), slug, git(str(folder), "branch", "--show-current")
     return None
 
 
@@ -165,7 +176,7 @@ def result_bytes(content) -> int:
     return sum(result_bytes(b.get("text", "")) for b in content or [] if isinstance(b, dict))
 
 
-def ingest_file(db: sqlite3.Connection, path: pathlib.Path, config: str) -> None:
+def ingest_file(db: sqlite3.Connection, path: pathlib.Path, config_name: str) -> None:
     """Add one log file: a main session, or one subagent. Running it again changes nothing."""
     lines = list(records(path))
     calls = [b for r in lines if r["type"] == "assistant"
@@ -177,10 +188,10 @@ def ingest_file(db: sqlite3.Connection, path: pathlib.Path, config: str) -> None
         session, ts = record.get("sessionId"), record.get("timestamp")
         if not session or not ts:
             continue
-        if work:
+        place = checkout(record.get("cwd") or "")
+        if work and work != place:
             repo, slug, branch = work
-        else:
-            place = checkout(record.get("cwd") or "")
+        else:  # in its own folder the log says which branch it was on then, whatever is checked out now
             repo, slug = place[:2] if place else (NONE, "")
             branch = record.get("gitBranch") or ""
             branch = "" if branch == "HEAD" or not place else branch
@@ -189,7 +200,7 @@ def ingest_file(db: sqlite3.Connection, path: pathlib.Path, config: str) -> None
         if not subagent:
             db.execute("insert into session values (?, ?, ?, ?) on conflict(id) do update set "
                        "started = min(started, excluded.started)",
-                       (session, ts, record.get("entrypoint") or "", config))
+                       (session, ts, record.get("entrypoint") or "", config_name))
         content = message.get("content")
         usage = message.get("usage")
         if record["type"] == "assistant" and usage and message.get("model") != "<synthetic>":
@@ -223,9 +234,9 @@ def config_folders() -> list[pathlib.Path]:
     return list(unique.values())
 
 
-def export_on(config: str) -> bool:
+def export_on(config: pathlib.Path) -> bool:
     try:
-        with open(os.path.join(config, "settings.json"), encoding="utf-8-sig") as f:
+        with open(config / "settings.json", encoding="utf-8-sig") as f:
             return json.load(f).get("env", {}).get("CLAUDE_CODE_ENABLE_TELEMETRY") == "1"
     except (OSError, ValueError, AttributeError):
         return False
@@ -237,7 +248,7 @@ def ingest(db: sqlite3.Connection, folders: list[pathlib.Path]) -> tuple[int, in
         # Main sessions first: a subagent's lines then find their session.
         for path in sorted((folder / "projects").rglob("*.jsonl"), key=lambda p: ("subagents" in p.parts, str(p))):
             try:
-                ingest_file(db, path, str(folder))
+                ingest_file(db, path, folder.name)
                 read += 1
             except (OSError, ValueError, TypeError, AttributeError, KeyError):
                 failed += 1
@@ -252,30 +263,41 @@ def merged_pull_requests(db: sqlite3.Connection, since: str) -> str:
     if not shutil.which("gh"):
         return "gh is not installed"
     failed = []
+    cut = []
     for name, slug in db.execute("select name, slug from repo").fetchall():
         r = subprocess.run(
-            ["gh", "pr", "list", "-R", slug, "--state", "merged", "--limit", "300", "--search",
+            ["gh", "pr", "list", "-R", slug, "--state", "merged", "--limit", str(PR_LIMIT), "--search",
              f"merged:>={since}", "--json", "number,headRefName,mergedAt"],
             capture_output=True, text=True, encoding="utf-8")
         if r.returncode:
             failed.append(name)
             continue
-        for pr in json.loads(r.stdout or "[]"):
+        pulls = json.loads(r.stdout or "[]")
+        if len(pulls) >= PR_LIMIT:
+            cut.append(name)
+        for pr in pulls:
             db.execute("insert or replace into pr values (?,?,?,?)",
                        (name, pr["number"], local_day(pr["mergedAt"]), pr["headRefName"]))
     db.commit()
-    return f"gh could not list: {', '.join(failed)}" if failed else ""
+    notes = [f"gh could not list: {', '.join(failed)}"] if failed else []
+    if cut:
+        notes.append(f"cut at {PR_LIMIT} in {', '.join(cut)}: show fewer days")
+    return "; ".join(notes)
 
 
 # The stack --------------------------------------------------------------------------------------
+
+def day_bounds(day: str, zone: dt.tzinfo | None = None) -> tuple[int, int]:
+    """The nanoseconds from this day's local midnight to the next day's: 23 or 25 hours when the clocks change."""
+    midnight = dt.datetime.fromisoformat(day)
+    return tuple(int(m.replace(tzinfo=zone).timestamp()) * 10**9 for m in (midnight, midnight + dt.timedelta(days=1)))
+
 
 def stack_events(days: list[str]) -> list[dict]:
     """The model requests the stack received on these local days. Raises OSError when it does not answer."""
     events = []
     for day in days:
-        midnight = dt.datetime.fromisoformat(day).astimezone()
-        start = int(midnight.timestamp()) * 10**9
-        end = int((midnight + dt.timedelta(days=1)).timestamp()) * 10**9
+        start, end = day_bounds(day)
         while start < end:
             query = urllib.parse.urlencode({
                 "query": '{service_name="claude-code"} | event_name="api_request"',
@@ -296,7 +318,7 @@ def in_logs(query_source: str) -> bool:
     return query_source.startswith(("sdk", "repl_main_thread", "agent:"))
 
 
-def compare(db: sqlite3.Connection, events: list[dict], days: list[str]) -> list[str]:
+def compare(db: sqlite3.Connection, events: list[dict], days: list[str], folders: list[pathlib.Path]) -> list[str]:
     out = ["", "Logs against the stack (tokens; the dashboard panel 'Main session against subagents'):",
            f"  {'day':10}  {'logs':>9}  {'stack':>9}  {'diff':>6}  {'received':>13}  {'stack only':>10}"]
     received = {e.get("request_id") for e in events}
@@ -318,10 +340,11 @@ def compare(db: sqlite3.Connection, events: list[dict], days: list[str]) -> list
         out.append(f"  {day}  {short(logged[0]):>9}  {short(stack):>9}  {diff:>6}  {got:>13}  {short(side):>10}")
     out.append("  'stack only': side requests Claude Code does not write to the logs (titles, suggestions,")
     out.append("  web fetch summaries). The dashboard's 'Tokens' total includes them.")
-    return out + not_received(db, received, events, days)
+    return out + not_received(db, received, events, days, folders)
 
 
-def not_received(db: sqlite3.Connection, received: set, events: list[dict], days: list[str]) -> list[str]:
+def not_received(db: sqlite3.Connection, received: set, events: list[dict], days: list[str],
+                 folders: list[pathlib.Path]) -> list[str]:
     """Sessions that are in the logs but, in part or whole, never reached the stack, with the likely reason."""
     first = db.execute("select value from meta where key = 'stack_first'").fetchone()
     seen = [e["ns"] for e in events]
@@ -333,7 +356,7 @@ def not_received(db: sqlite3.Connection, received: set, events: list[dict], days
     recent = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%S")
     rows = db.execute(
         "select r.session, r.request_id, r.input+r.output+r.cache_read+r.cache_write, "
-        "s.started, s.entrypoint, s.config from request r left join session s on s.id = r.session "
+        "s.started, s.entrypoint, s.config_name from request r left join session s on s.id = r.session "
         f"where r.day in ({','.join('?' * len(days))}) and r.ts < ?", (*days, recent)).fetchall()
     sessions: dict[str, list] = {}
     for session, request_id, tokens, started, entrypoint, config in rows:
@@ -347,7 +370,8 @@ def not_received(db: sqlite3.Connection, received: set, events: list[dict], days
         return ["", f"The stack received every request of the {len(sessions)} sessions in these days."]
     out = ["", f"Sessions the stack did not receive: {len(missing)} of {len(sessions)}"]
     for session, (lost, total, tokens, started, entrypoint, config) in missing[:10]:
-        if config and not export_on(config):
+        folder = next((f for f in folders if f.name == config), None)
+        if folder and not export_on(folder):
             reason = "export is off in this config folder: run setup.py with its CLAUDE_CONFIG_DIR"
         elif first and started.replace("Z", "+00:00") < first[0]:
             reason = "started before the export or the stack was on: restart it"
@@ -355,7 +379,7 @@ def not_received(db: sqlite3.Connection, received: set, events: list[dict], days
             reason = "stack down, or its program read the settings before the export was on: restart it"
         else:
             reason = "in part: the stack was down for a time"
-        out.append(f"  {session[:8]}  {entrypoint:13}  {pathlib.Path(config).name or '?':16}  "
+        out.append(f"  {session[:8]}  {entrypoint:13}  {config or '?':16}  "
                    f"{lost}/{total} requests, {short(tokens)}  {reason}")
     if len(missing) > 10:
         out.append(f"  and {len(missing) - 10} more")
@@ -458,7 +482,7 @@ def main() -> int:
     if not args.no_stack:
         recent = days[-LOKI_DAYS:]
         try:
-            out += compare(db, stack_events(recent), recent)
+            out += compare(db, stack_events(recent), recent, folders)
         except (OSError, ValueError, KeyError) as e:
             out += ["", f"The stack was not compared, it did not answer: {type(e).__name__}"]
     print("\n".join(out))

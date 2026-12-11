@@ -209,6 +209,54 @@ class IngestTest(unittest.TestCase):
         self.assertIn("export is off", text)
 
 
+class InsightsTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.config = pathlib.Path(self.tmp.name) / "config"
+        big = "x" * 5000
+        records = [response("r1", [call("a", "Read", file_path="/sample/one.txt"),
+                                   call("b", "Read", file_path="/sample/one.txt"),
+                                   call("c", "Bash", command="make sample-target")], "/sample"),
+                   {"type": "user", "sessionId": "session-1", "timestamp": TS, "message": {"content": [
+                       {"type": "tool_result", "tool_use_id": "c", "is_error": True, "content": "boom: no rule\nmore"}]}},
+                   response("r2", [call("d", "Bash", command="make sample-target"),
+                                   call("e", "Bash", command="cat big")], "/sample"),
+                   {"type": "user", "sessionId": "session-1", "timestamp": TS, "message": {"content": [
+                       {"type": "tool_result", "tool_use_id": "d", "is_error": True, "content": "boom: no rule"},
+                       {"type": "tool_result", "tool_use_id": "e", "content": big}]}},
+                   {"type": "user", "sessionId": "session-1", "timestamp": TS, "message": {"content": "No, not that"}},
+                   {"type": "user", "sessionId": "session-2", "timestamp": TS, "message": {"content": "Looks good"}}]
+        write(self.config / "projects" / "p" / "session-1.jsonl", records)
+
+    def run_insights(self, **kw):
+        return "\n".join(usage.insights([self.config], [usage.local_day(TS)], **kw))
+
+    def test_repeats_are_shown(self):
+        text = self.run_insights()
+        self.assertIn("1x  /sample/one.txt", text)
+        self.assertIn("2x  make sample-target  ->  boom: no rule", text)
+        self.assertIn("cat big", text)
+        self.assertNotIn("orrections", text)
+
+    def test_corrections_only_on_request_and_no_model(self):
+        with mock.patch.object(usage.subprocess, "run") as run:
+            text = self.run_insights(corrections=3)
+            run.assert_not_called()
+        self.assertIn("session-1", text)
+        self.assertNotIn("session-2", text)
+        self.assertIn("Nothing was sent to a model", text)
+
+    def test_nothing_is_stored(self):
+        db = usage.open_db(str(pathlib.Path(self.tmp.name) / "usage.db"))
+        self.addCleanup(db.close)
+        usage.ingest(db, [self.config])
+        self.run_insights(corrections=3)
+        dump = "\n".join(db.iterdump())
+        for text in ("/sample/one.txt", "boom", "No, not that", "make sample-target"):
+            self.assertNotIn(text, dump)
+
+
 class PublishTest(unittest.TestCase):
     NOW = dt.datetime(2026, 1, 16, 9, 30, tzinfo=dt.timezone.utc)
 

@@ -37,8 +37,8 @@ All on `127.0.0.1` only, because nothing asks who you are.
 
 | Data | Kept for |
 | --- | --- |
-| Metrics | 90 days |
-| Events | 30 days |
+| Metrics | 365 days |
+| Events | 365 days |
 | Traces | 14 days |
 
 No prompts, answers or tool arguments: `setup.py` leaves them off, and the collector drops those fields if a sender turns them on. Claude Code always attaches the account's e-mail and ids; the collector deletes them before anything is stored, as it does the repository's owner and address and any folder paths.
@@ -86,7 +86,7 @@ After pulling a change here, run `python claude-code/setup.py` again (with the s
 
 - **Tokens, logs against stack:** compare `usage.py`'s daily tokens with the panel "Main session against subagents" (main plus subagents). "Tokens" also counts the side requests.
 - **Cost** is Claude Code's own estimate at list prices. A subscription does not bill it.
-- The dashboard's totals come from the events in Loki, one per model request, so they are exact for the chosen time range. They reach back 30 days. The metrics in Prometheus reach back 90.
+- The dashboard's totals come from the events in Loki, one per model request, so they are exact for the chosen time range. They reach back one year, as the metrics in Prometheus do.
 
 ## Not yet
 

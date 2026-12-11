@@ -287,19 +287,36 @@ class PublishTest(unittest.TestCase):
         self.assertEqual(self.value("claude_usage_requests", "tl-one"), 0)
         self.assertEqual(self.value("claude_usage_requests", "tl-two"), 3)
 
-    def test_a_day_that_is_not_in_the_logs_is_left_alone(self):
+    def test_a_day_the_logs_hold_only_in_part_is_left_alone(self):
+        self.publish()
+        before = dict(self.stored)
+        self.db.execute("delete from request where key in ('a', 'b')")  # a new file, after the log cleanup
+        self.db.execute("update request set repo = 'tl-three' where key = 'c'")
+        self.assertEqual(self.publish(), 0)
+        self.assertEqual(self.stored, before)
         stored = {("2025-12-01", "tl-old", ""): {m: (1, 5.0) for m in usage.METRICS}}
-        self.assertEqual(usage.changes({}, stored, {DAY}), [])
+        self.assertEqual(usage.changes({}, stored), [])  # a day that is gone altogether
 
-    def test_a_sample_is_stored_after_its_days_midnight_and_after_the_one_there(self):
+    def test_a_sample_is_stored_a_second_after_its_days_midnight_and_after_the_one_there(self):
         key, midnight = (DAY, "tl-one", "main"), usage.day_bounds(DAY)[0] // 10**6
         row = {key: (2, 74, 0.0, 2)}
-        self.assertEqual(usage.changes(row, {}, {DAY})[0][3], midnight + 1)
-        for stored_at in (midnight + 6 * 3600_000, midnight - 6 * 3600_000):  # the time zone moved
-            stored = {key: {m: (stored_at, 1.0) for m in usage.METRICS}}
-            self.assertEqual(usage.changes(row, stored, {DAY})[0][3], max(midnight, stored_at) + 1)
-        stored = {key: {m: (midnight - 3600_000, v) for m, v in zip(usage.METRICS, row[key])}}
-        self.assertEqual(usage.changes(row, stored, {DAY})[0][3], midnight + 1)  # west: moved into its day
+        self.assertEqual(usage.changes(row, {})[0][3], midnight + 1000)
+
+        def stored(when, values=(1, 1, 1, 1)):
+            return {key: {m: (when, v) for m, v in zip(usage.METRICS, values)}}
+
+        for when in (midnight + 6 * 3600_000, midnight - 6 * 3600_000):  # the time zone moved
+            self.assertEqual(usage.changes(row, stored(when))[0][3], max(midnight + 1000, when + 1))
+        for when in (midnight - 3600_000, midnight + 999):  # the same numbers, too early for the range
+            self.assertEqual(usage.changes(row, stored(when, row[key]))[0][3], midnight + 1000)
+        self.assertEqual(usage.changes(row, stored(midnight + 1000, row[key])), [])
+
+    def test_publish_takes_no_other_logs_or_totals(self):
+        for option in (["--db", "other.db"], ["--config", "folder"]):
+            with mock.patch.object(usage.sys, "argv", ["usage.py", "--publish", *option]), \
+                    mock.patch.object(usage, "scheduled") as scheduled, mock.patch("sys.stderr", io.StringIO()):
+                self.assertRaises(SystemExit, usage.main)
+            scheduled.assert_not_called()
 
     def test_sends_only_day_repository_branch_and_numbers(self):
         self.publish()

@@ -31,12 +31,14 @@ Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for toda
 
 They differ when a session of one repository sends a worker to build in another.
 
-The second pair gets its numbers from a job that `setup.py` adds for your user: `usage.py --publish`, every 30 minutes, as a scheduled task on Windows and a crontab line elsewhere, both named `tl-observability usage`. It reads the logs, takes each request's cost from the stack by its request id, and sends Prometheus the day, repository, branch, requests, tokens, cost and requests without a cost. Nothing else. A run sends only what differs from what Prometheus holds, so running it twice changes no total, and after `down -v` the next run sends everything again. When the stack is down it still saves the totals and sends them later. How the last run went is in `~/.claude-usage/publish.log`; an old time there means the job is not running. By hand: `python claude-code/usage.py --publish`.
+The second pair gets its numbers from a job that `setup.py` adds for your user: `usage.py --publish`, every 30 minutes, as a scheduled task on Windows and a crontab line elsewhere, both named `tl-observability usage`. It reads the logs, takes each request's cost from the stack by its request id, and sends Prometheus the day, repository, branch, requests, tokens, cost and requests without a cost. Nothing else. A run sends only what differs from what Prometheus holds, so running it twice changes no total, and after `down -v` the next run sends everything again. When the stack is down it still saves the totals and sends them later. How the last run went is in `~/.claude-usage/publish.log`; an old time there means the job is not running. By hand: `python claude-code/usage.py --publish`, which takes neither `--db` nor `--config`.
 
 - **Time range:** a day shows when its start (local midnight) is inside the range, and always whole. **Last 24 hours** shows today only.
 - **Cost** is what Claude Code reported for the request. **Requests without cost** never reached the stack, for example because the export was off; nothing is estimated. They are looked up again for three days.
 - **Repository names** are the logs': a git folder without an `origin` remote shows here under its folder name, and as **(not labelled)** above the row. A folder outside git, and a home folder that is a repository without `origin`, are **(not labelled)** in both.
 - **Side requests** are not in the logs: only the panels above the row count them.
+- **One account publishes to a stack.** A second one (another user, or WSL beside Windows) would zero or hold back the other's rows: run `setup.py` in one only.
+- A day with fewer requests in the saved totals than Prometheus holds is left as it is: that happens when `usage.db` was made again after Claude Code had deleted a part of the logs.
 - The job runs the checkout `setup.py` was run from, so run it from one that stays. It reads `~/.claude` and `~/.claude-*`; it does not see a `CLAUDE_CONFIG_DIR` set elsewhere.
 
 ## Ports

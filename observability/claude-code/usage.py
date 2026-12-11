@@ -4,11 +4,12 @@ the local telemetry stack.
 
     python observability/claude-code/usage.py [--days <n>] [--config <dir>]... [--db <file>]
                                               [--no-gh] [--no-stack]
-    python observability/claude-code/usage.py --publish [--config <dir>]... [--db <file>]
+    python observability/claude-code/usage.py --publish
 
 --publish prints no summary: it sends the stack's Prometheus the requests, tokens and reported cost per
 day, repository worked in and branch, where they differ from what it holds, and writes how it went to
-publish.log beside the SQLite file. setup.py schedules it.
+publish.log beside the SQLite file. setup.py schedules it. One account publishes to a stack, from all
+its logs, so --publish takes neither --db nor --config.
 
 The totals are added to a SQLite file outside the repository (~/.claude-usage/usage.db), so they stay
 after Claude Code deletes the logs. It holds ids, times, counts, reported costs, tool, repository, branch
@@ -449,22 +450,33 @@ def held(now: dt.datetime) -> dict[tuple, dict]:
     return out
 
 
-def changes(rows: dict[tuple, tuple], stored: dict[tuple, dict], days: set[str]) -> list[tuple]:
+def changes(rows: dict[tuple, tuple], stored: dict[tuple, dict]) -> list[tuple]:
     """(day, repository, branch, milliseconds, requests, tokens, cost, without cost) of what to send.
 
-    A row goes when a number differs from the stored one. A stored row of a day in the logs that the logs
-    no longer have, because its requests moved or the SQLite file was made again, goes with zeros. A
-    sample is stored just after its day's local midnight, so that the dashboard's time range chooses
-    days, and after the row's newest one, so that it is the one returned whatever the time zone was."""
-    gone = {key: (0, 0, 0.0, 0) for key in stored if key not in rows and key[0] in days}
+    A row goes when a number differs from the stored one, and a stored row the logs no longer have,
+    because its requests moved, goes with zeros. Nothing goes for a day with fewer requests here than
+    stored: Claude Code has deleted a part of its logs, and what is stored is all that is left of it.
+
+    A sample is stored a second or more after its day's local midnight, so that the dashboard's time
+    range chooses days (Grafana rounds the range to whole seconds), and after the row's newest one, so
+    that it is the one returned whatever the time zone was."""
+    here: dict[str, float] = {}
+    there: dict[str, float] = {}
+    for key, values in rows.items():
+        here[key[0]] = here.get(key[0], 0) + values[0]
+    for key, old in stored.items():
+        there[key[0]] = there.get(key[0], 0) + old.get(METRICS[0], (0, 0))[1]
+    gone = {key: (0, 0, 0.0, 0) for key in stored if key not in rows}
     out = []
     for key, values in sorted({**rows, **gone}.items()):
+        if here.get(key[0], 0) < there.get(key[0], 0):
+            continue
         old = stored.get(key, {})
-        midnight = day_bounds(key[0])[0] // 10**6
+        earliest = day_bounds(key[0])[0] // 10**6 + 1000
         newest = max((when for when, _ in old.values()), default=0)
         same = all(m in old and math.isclose(old[m][1], v, abs_tol=1e-9) for m, v in zip(METRICS, values))
-        if not same or newest <= midnight:  # the time zone moved west: before this day's midnight
-            out.append((*key, max(midnight, newest) + 1, *values))
+        if not same or newest < earliest:  # or the time zone moved west
+            out.append((*key, max(earliest, newest + 1), *values))
     return out
 
 
@@ -489,8 +501,8 @@ def publish(db: sqlite3.Connection, now: dt.datetime) -> int:
     since = (today - dt.timedelta(days=PUBLISH_DAYS)).isoformat()
     match_costs(db, since, today.isoformat())
     db.commit()
-    days = {day for day, in db.execute("select distinct day from request where day >= ?", (since,))}
-    rows = changes(totals(db, since), held(now), days)
+    stored = {key: values for key, values in held(now).items() if key[0] >= since}
+    rows = changes(totals(db, since), stored)
     if rows:
         request = urllib.request.Request(PROMETHEUS, json.dumps(payload(rows)).encode(),
                                          {"Content-Type": "application/json"})
@@ -592,6 +604,8 @@ def main() -> int:
     parser.add_argument("--no-stack", action="store_true", help="do not compare with the local stack")
     parser.add_argument("--publish", action="store_true", help="send the daily totals to the local stack")
     args = parser.parse_args()
+    if args.publish and (args.config or args.db != parser.get_default("db")):
+        parser.error("--publish takes neither --db nor --config: it publishes this account's logs and totals")
 
     folders = [pathlib.Path(f) for f in args.config] if args.config else config_folders()
     folders = [f for f in folders if (f / "projects").is_dir()]

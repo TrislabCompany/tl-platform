@@ -83,7 +83,7 @@ These steps work from a clone of this repository alone. This repository's own ru
 | --- | --- |
 | Branches | One branch from an up-to-date `main` per change, named for what it does. Work in parallel in `git worktree`s, one per branch; never switch a checkout someone else is using. |
 | Reviews | Before asking for review, check the diff, read-only. This repository has no review agents: apply the rules of this file and `.claude/rules/`. |
-| Docker | Docker Compose runs `observability/docker-compose.yml`. Worktrees share one Docker, so one copy runs at a time; stop it when done. |
+| Docker | Docker Compose runs `observability/docker-compose.yml`; [observability/README.md](observability/README.md) says where it runs from and when to stop it. Worktrees share one Docker, so no second copy is started from a worktree. |
 | Heavy runs | At most two at once on one computer: integration tests, browser test suites, image builds, `docker compose up --build`. Never repeat a run without an edit in between. |
 | Cleanup | After a merge, delete the branch and its worktree. Never remove a worktree with `rm -rf`: it can follow a link and delete another folder. |
 | Waiting | Wait for CI with `gh pr checks <n> --watch`, never with `sleep`. |

@@ -5,10 +5,15 @@ Writes the `env` block of the user's settings.json (in CLAUDE_CONFIG_DIR, or ~/.
 setting is kept. Prompts, answers and tool details stay off. Sessions started afterwards send; a
 running session does not change.
 
+Also schedules `usage.py --publish` of this checkout every half hour for the current user (a Windows
+scheduled task, or a crontab line), which gives the dashboard its numbers by repository worked in;
+--off removes it.
+
     python observability/claude-code/setup.py [--lane <name>] [--stage <n>]
     python observability/claude-code/setup.py --off
 
-Standard library only. Exit code 1 when the settings file cannot be read as JSON.
+Standard library only. Exit code 1 when the settings file cannot be read as JSON, or the job cannot be
+scheduled or removed.
 """
 
 import argparse
@@ -16,6 +21,8 @@ import json
 import os
 import platform
 import re
+import shlex
+import subprocess
 import sys
 
 EXPORT = {
@@ -35,6 +42,9 @@ EXPORT = {
     "OTEL_LOG_TOOL_DETAILS": "0",
 }
 LABELS = "OTEL_RESOURCE_ATTRIBUTES"
+TASK = "tl-observability usage"  # the scheduled task's name, and the mark of the crontab line
+USAGE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "usage.py")
+MINUTES = 30
 
 
 def label(value: str) -> str:
@@ -54,6 +64,61 @@ def apply(settings: dict, lane: str | None, stage: str = "0", host: str = "local
     if env:
         result["env"] = env
     return result
+
+
+def literal(value: str) -> str:
+    """A PowerShell string that takes every character as it is."""
+    return "'" + value.replace("'", "''") + "'"
+
+
+def windows_task(on: bool, python: str, script: str) -> str:
+    """The PowerShell that adds or removes the scheduled task of the current user."""
+    if not on:
+        return (f"if (Get-ScheduledTask -TaskName {literal(TASK)} -ErrorAction SilentlyContinue) "
+                f"{{ Unregister-ScheduledTask -TaskName {literal(TASK)} -Confirm:$false }}")
+    argument = f'"{script}" --publish'
+    return "; ".join((
+        "$ErrorActionPreference = 'Stop'",
+        f"$action = New-ScheduledTaskAction -Execute {literal(python)} -Argument {literal(argument)}",
+        "$trigger = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) "
+        f"-RepetitionInterval (New-TimeSpan -Minutes {MINUTES})",
+        # The defaults would stop it on a laptop that runs on its battery.
+        "$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries "
+        "-StartWhenAvailable",
+        f"Register-ScheduledTask -TaskName {literal(TASK)} -Action $action -Trigger $trigger "
+        "-Settings $settings -Force | Out-Null"))
+
+
+def crontab(current: str, on: bool, python: str, script: str) -> str:
+    """The user's crontab with our line added or removed; every other line is kept."""
+    lines = [line for line in current.splitlines() if not line.endswith(f"# {TASK}")]
+    if on:
+        command = f"{shlex.quote(python)} {shlex.quote(script)} --publish".replace("%", "\\%")
+        lines.append(f"*/{MINUTES} * * * * {command} >/dev/null 2>&1 # {TASK}")
+    return "".join(line + "\n" for line in lines)
+
+
+def schedule(on: bool, system: str, python: str = sys.executable, run=subprocess.run) -> str:
+    """Add or remove the job. Returns what went wrong, or "" when it is done."""
+    try:
+        if system == "Windows":
+            windowless = os.path.join(os.path.dirname(python), "pythonw.exe")  # no window every half hour
+            python = windowless if os.path.exists(windowless) else python
+            r = run(["powershell", "-NoProfile", "-NonInteractive", "-Command", windows_task(on, python, USAGE)],
+                    capture_output=True, text=True, errors="replace")
+        else:
+            r = run(["crontab", "-l"], capture_output=True, text=True, errors="replace")
+            # Writing over a crontab that could not be read would lose it.
+            if r.returncode and "no crontab" not in r.stderr:
+                return r.stderr.strip() or "crontab -l failed"
+            current = "" if r.returncode else r.stdout
+            changed = crontab(current, on, python, USAGE)
+            if changed == current:
+                return ""
+            r = run(["crontab", "-"], input=changed, capture_output=True, text=True, errors="replace")
+    except OSError as e:
+        return str(e)
+    return "" if r.returncode == 0 else r.stderr.strip() or f"exit code {r.returncode}"
 
 
 def main() -> int:
@@ -82,6 +147,11 @@ def main() -> int:
     os.replace(path + ".tmp", path)
     state = "off" if args.off else f"on (lane {args.lane}, stage {args.stage})"
     print(f"Claude Code telemetry {state}: {path}. Start a new session for it to apply.")
+    problem = schedule(not args.off, platform.system())
+    if problem:
+        print(f"setup: the job that publishes usage by repository was not changed: {problem}", file=sys.stderr)
+        return 1
+    print(f"Job '{TASK}' {'removed' if args.off else f'runs {USAGE} --publish every {MINUTES} minutes'}")
     return 0
 
 

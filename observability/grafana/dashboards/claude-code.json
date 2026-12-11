@@ -13,8 +13,8 @@
           "type": "prometheus",
           "uid": "prometheus"
         },
-        "query": "query_result(label_replace(label_replace(label_replace(count by (vcs_repository_name) (last_over_time(claude_code_token_usage_tokens_total[$__range])), \"value\", \"$1\", \"vcs_repository_name\", \"(.+)\"), \"value\", \"^$\", \"vcs_repository_name\", \"^$\"), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\"))",
-        "definition": "query_result(label_replace(label_replace(label_replace(count by (vcs_repository_name) (last_over_time(claude_code_token_usage_tokens_total[$__range])), \"value\", \"$1\", \"vcs_repository_name\", \"(.+)\"), \"value\", \"^$\", \"vcs_repository_name\", \"^$\"), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\"))",
+        "query": "query_result(label_replace(label_replace(label_replace(count by (vcs_repository_name) (last_over_time({__name__=~\"claude_code_token_usage_tokens_total|claude_usage_requests\"}[$__range])), \"value\", \"$1\", \"vcs_repository_name\", \"(.+)\"), \"value\", \"^$\", \"vcs_repository_name\", \"^$\"), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\"))",
+        "definition": "query_result(label_replace(label_replace(label_replace(count by (vcs_repository_name) (last_over_time({__name__=~\"claude_code_token_usage_tokens_total|claude_usage_requests\"}[$__range])), \"value\", \"$1\", \"vcs_repository_name\", \"(.+)\"), \"value\", \"^$\", \"vcs_repository_name\", \"^$\"), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\"))",
         "includeAll": true,
         "allValue": ".*",
         "multi": false,
@@ -39,7 +39,7 @@
       "id": 1,
       "type": "stat",
       "title": "Cost (estimate)",
-      "description": "Claude Code's own estimate at list prices, not what a subscription bills.",
+      "description": "Claude Code's own estimate at list prices, not what a subscription bills. Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -81,7 +81,7 @@
       "id": 2,
       "type": "stat",
       "title": "Tokens",
-      "description": "Input, output, cache read and cache write.",
+      "description": "Input, output, cache read and cache write. Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -122,7 +122,7 @@
       "id": 3,
       "type": "stat",
       "title": "Sessions",
-      "description": "",
+      "description": "Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -163,7 +163,7 @@
       "id": 4,
       "type": "stat",
       "title": "Cache reuse",
-      "description": "Share of the input that came from the prompt cache.",
+      "description": "Share of the input that came from the prompt cache. Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -205,7 +205,7 @@
       "id": 5,
       "type": "stat",
       "title": "Active time",
-      "description": "",
+      "description": "Counts by the repository the session started in.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -247,7 +247,7 @@
       "id": 6,
       "type": "timeseries",
       "title": "Cost by model",
-      "description": "",
+      "description": "Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -290,7 +290,7 @@
       "id": 7,
       "type": "timeseries",
       "title": "Tokens by kind",
-      "description": "",
+      "description": "Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -363,7 +363,7 @@
       "id": 8,
       "type": "table",
       "title": "Cost by source",
-      "description": "What the requests were for: the main session, each kind of subagent, and the requests Claude Code makes by itself.",
+      "description": "What the requests were for: the main session, each kind of subagent, and the requests Claude Code makes by itself. Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -466,7 +466,7 @@
       "id": 9,
       "type": "table",
       "title": "Tokens by model",
-      "description": "",
+      "description": "Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -539,7 +539,7 @@
       "id": 10,
       "type": "table",
       "title": "Failed tool calls",
-      "description": "",
+      "description": "Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -612,7 +612,7 @@
       "id": 16,
       "type": "table",
       "title": "Sessions by cost",
-      "description": "One row per session, its subagents included. Largest context: input, cache read and cache write of its biggest request. A session that stays large costs more on every request: start a new one per task, or compact it.",
+      "description": "One row per session, its subagents included. Largest context: input, cache read and cache write of its biggest request. A session that stays large costs more on every request: start a new one per task, or compact it. Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -743,7 +743,7 @@
       "id": 11,
       "type": "timeseries",
       "title": "Context size per request",
-      "description": "Input, cache read and cache write of one model request: the average and the largest, main session and subagents.",
+      "description": "Input, cache read and cache write of one model request: the average and the largest, main session and subagents. Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -812,7 +812,7 @@
       "id": 12,
       "type": "stat",
       "title": "Main session against subagents",
-      "description": "Tokens. Main and subagents are what the session logs hold, so usage.py agrees with their sum. Other: session titles, suggestions and web fetch summaries, which are never logged.",
+      "description": "Tokens. Main and subagents are what the session logs hold, so usage.py agrees with their sum. Other: session titles, suggestions and web fetch summaries, which are never logged. Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -915,7 +915,7 @@
       "id": 13,
       "type": "table",
       "title": "Text returned by each tool",
-      "description": "Size of what the tools gave back to the model. MCP tools show as one name.",
+      "description": "Size of what the tools gave back to the model. MCP tools show as one name. Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -988,7 +988,7 @@
       "id": 14,
       "type": "table",
       "title": "Tokens by repository",
-      "description": "The repository of the folder the session started in; a subagent counts under its session. usage.py shows branches, and the worktree each subagent worked in.",
+      "description": "The repository of the folder the session started in; a subagent counts under its session. 'By repository worked in', below, counts where the work was done.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -1061,7 +1061,7 @@
       "id": 15,
       "type": "table",
       "title": "Sessions by repository",
-      "description": "",
+      "description": "Counts by the repository the session started in.",
       "datasource": {
         "type": "loki",
         "uid": "loki"
@@ -1125,6 +1125,359 @@
             "renameByName": {
               "repository": "Repository",
               "Value #A": "Sessions"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "row",
+      "title": "By the repository worked in (from the session logs)",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 43,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 18,
+      "type": "table",
+      "title": "By repository worked in",
+      "description": "From the session logs: a subagent counts in the checkout it worked in. Days whose start is in the chosen time range; refreshed every half hour. Cost is what Claude Code reported for each request; requests without a reported cost are counted, never estimated. Side requests are not in the logs.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 44,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost (reported)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests without cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Tokens",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (vcs_repository_name) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) and (sum by (vcs_repository_name) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) > 0), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\")",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (vcs_repository_name) (last_over_time(claude_usage_tokens{vcs_repository_name=~\"${repository:raw}\"}[$__range])) and (sum by (vcs_repository_name) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) > 0), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\")",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (vcs_repository_name) (last_over_time(claude_usage_cost_usd{vcs_repository_name=~\"${repository:raw}\"}[$__range])) and (sum by (vcs_repository_name) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) > 0), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\")",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (vcs_repository_name) (last_over_time(claude_usage_requests_without_cost{vcs_repository_name=~\"${repository:raw}\"}[$__range])) and (sum by (vcs_repository_name) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) > 0), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\")",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "vcs_repository_name": "Repository",
+              "Value #A": "Requests",
+              "Value #B": "Tokens",
+              "Value #C": "Cost (reported)",
+              "Value #D": "Requests without cost"
+            },
+            "indexByName": {
+              "vcs_repository_name": 0,
+              "Value #A": 1,
+              "Value #B": 2,
+              "Value #C": 3,
+              "Value #D": 4
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 19,
+      "type": "table",
+      "title": "By day, repository worked in and branch",
+      "description": "From the session logs: a subagent counts in the checkout it worked in. Days whose start is in the chosen time range; refreshed every half hour. Cost is what Claude Code reported for each request; requests without a reported cost are counted, never estimated. Side requests are not in the logs.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 52,
+        "w": 24,
+        "h": 10
+      },
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Tokens"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Cost (reported)"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "currencyUSD"
+              },
+              {
+                "id": "decimals",
+                "value": 2
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Requests without cost"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "short"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Day",
+            "desc": true
+          }
+        ]
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (day, vcs_repository_name, branch) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) and (sum by (day, vcs_repository_name, branch) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) > 0), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\")",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (day, vcs_repository_name, branch) (last_over_time(claude_usage_tokens{vcs_repository_name=~\"${repository:raw}\"}[$__range])) and (sum by (day, vcs_repository_name, branch) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) > 0), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\")",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (day, vcs_repository_name, branch) (last_over_time(claude_usage_cost_usd{vcs_repository_name=~\"${repository:raw}\"}[$__range])) and (sum by (day, vcs_repository_name, branch) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) > 0), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\")",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "D",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "label_replace(sum by (day, vcs_repository_name, branch) (last_over_time(claude_usage_requests_without_cost{vcs_repository_name=~\"${repository:raw}\"}[$__range])) and (sum by (day, vcs_repository_name, branch) (last_over_time(claude_usage_requests{vcs_repository_name=~\"${repository:raw}\"}[$__range])) > 0), \"vcs_repository_name\", \"(not labelled)\", \"vcs_repository_name\", \"^$\")",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "day": "Day",
+              "vcs_repository_name": "Repository",
+              "branch": "Branch",
+              "Value #A": "Requests",
+              "Value #B": "Tokens",
+              "Value #C": "Cost (reported)",
+              "Value #D": "Requests without cost"
+            },
+            "indexByName": {
+              "day": 0,
+              "vcs_repository_name": 1,
+              "branch": 2,
+              "Value #A": 3,
+              "Value #B": 4,
+              "Value #C": 5,
+              "Value #D": 6
             }
           }
         }

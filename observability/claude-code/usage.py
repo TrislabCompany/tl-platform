@@ -4,13 +4,17 @@ the local telemetry stack.
 
     python observability/claude-code/usage.py [--days <n>] [--config <dir>]... [--db <file>]
                                               [--no-gh] [--no-stack]
+    python observability/claude-code/usage.py --publish [--config <dir>]... [--db <file>]
+
+--publish prints no summary: it sends the stack's Prometheus the requests, tokens and reported cost per
+day, repository worked in and branch. setup.py schedules it.
 
 The totals are added to a SQLite file outside the repository (~/.claude-usage/usage.db), so they stay
-after Claude Code deletes the logs. It holds ids, times, counts, tool, repository, branch and config
-folder names, and the first word of commands: never a prompt, an answer, a full command or a path.
+after Claude Code deletes the logs. It holds ids, times, counts, reported costs, tool, repository, branch
+and config folder names, and the first word of commands: never a prompt, an answer, a full command or a path.
 
 Standard library only. Uses git (repository names) and gh (merged pull requests) when installed.
-Exit code 1 when no session log folder is found.
+Exit code 1 when no session log folder is found, or --publish could not send to the stack.
 """
 
 import argparse
@@ -30,6 +34,11 @@ import urllib.request
 
 LOKI = "http://127.0.0.1:13100/loki/api/v1/query_range"
 LOKI_DAYS = 30  # observability/loki.yaml keeps events this long
+PROMETHEUS = "http://127.0.0.1:19090/api/v1/otlp/v1/metrics"
+PUBLISH_DAYS = 364  # inside Prometheus's retention and out-of-order window
+VERSIONS = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)  # see day_stamp
+METRICS = ("claude_usage_requests", "claude_usage_tokens", "claude_usage_cost_usd",
+           "claude_usage_requests_without_cost")
 KINDS = ("input", "output", "cache_read", "cache_write")
 USAGE = ("input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 EVENT = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens")
@@ -51,6 +60,8 @@ create table if not exists session (id text primary key, started text, entrypoin
 create table if not exists repo (name text primary key, slug text);
 create table if not exists pr (repo text, number int, day text, branch text, primary key (repo, number));
 create table if not exists meta (key text primary key, value text);
+create table if not exists cost (request_id text primary key, usd real);
+create table if not exists published (day text, repo text, branch text, primary key (day, repo, branch));
 """
 
 
@@ -94,7 +105,8 @@ def native(path: str) -> str:
 
 def git(folder: str, *args: str) -> str:
     try:
-        r = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, encoding="utf-8")
+        r = subprocess.run(["git", "-C", folder, *args], capture_output=True, text=True, encoding="utf-8",
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))  # the scheduled run
     except OSError:
         return ""
     return r.stdout.strip() if r.returncode == 0 else ""
@@ -386,6 +398,72 @@ def not_received(db: sqlite3.Connection, received: set, events: list[dict], days
     return out
 
 
+# Publishing -------------------------------------------------------------------------------------
+
+def match_costs(db: sqlite3.Connection, since: str, today: str) -> None:
+    """Keep the cost the stack reports for each request that is in the logs and has none yet."""
+    wanted = {request_id: day for request_id, day in db.execute(
+        "select request_id, day from request where day >= ? and request_id is not null "
+        "and request_id not in (select request_id from cost)", (since,))}
+    # The stack's time of a request and the log's can fall on two sides of midnight.
+    days = {(dt.date.fromisoformat(day) + dt.timedelta(days=n)).isoformat()
+            for day in set(wanted.values()) for n in (-1, 0, 1)}
+    for event in stack_events(sorted(d for d in days if d <= today)):
+        if event.get("request_id") in wanted and event.get("cost_usd"):
+            db.execute("insert or replace into cost values (?, ?)", (event["request_id"], float(event["cost_usd"])))
+
+
+def totals(db: sqlite3.Connection, since: str) -> list[tuple]:
+    """(day, repository, branch, requests, tokens, reported cost, requests without a cost). A row sent
+    before whose requests have since moved to another repository or branch comes with zeros."""
+    rows = {tuple(r[:3]): tuple(r[3:]) for r in db.execute(
+        "select r.day, r.repo, r.branch, count(*), sum(r.input+r.output+r.cache_read+r.cache_write), "
+        "total(c.usd), sum(c.usd is null) from request r left join cost c on c.request_id = r.request_id "
+        "where r.day >= ? group by r.day, r.repo, r.branch", (since,))}
+    for key in db.execute("select day, repo, branch from published where day >= ?", (since,)):
+        rows.setdefault(tuple(key), (0, 0, 0.0, 0))
+    return [(*key, *values) for key, values in sorted(rows.items())]
+
+
+def day_stamp(day: str, now: dt.datetime) -> int:
+    """The nanoseconds a day's sample is stored at: just after its local midnight, so that the dashboard's
+    time range chooses days, and a millisecond later for each minute of VERSIONS that has passed, so that
+    the newest sample of a day is the one Prometheus returns."""
+    return day_bounds(day)[0] + int((now - VERSIONS).total_seconds() // 60) * 10**6
+
+
+def payload(rows: list[tuple], now: dt.datetime) -> dict:
+    """The rows as OTLP metrics. Nothing but the day, repository, branch and four numbers."""
+    points: dict[str, list] = {name: [] for name in METRICS}
+    for day, repo, branch, *values in rows:
+        labels = {"day": day, "vcs.repository.name": "" if repo == NONE else repo, "branch": branch}
+        attributes = [{"key": k, "value": {"stringValue": v}} for k, v in labels.items() if v]
+        stamp = str(day_stamp(day, now))
+        for name, value in zip(METRICS, values):
+            points[name].append({"attributes": attributes, "timeUnixNano": stamp, "asDouble": value})
+    return {"resourceMetrics": [{
+        "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "claude-usage"}}]},
+        "scopeMetrics": [{"metrics": [{"name": name, "gauge": {"dataPoints": p}} for name, p in points.items()]}]}]}
+
+
+def publish(db: sqlite3.Connection, now: dt.datetime) -> int:
+    """Send the totals to Prometheus and return the number of rows. Raises OSError when the stack does not
+    answer. Every row is sent whole each time, so sending twice adds nothing."""
+    today = now.astimezone().date()
+    since = (today - dt.timedelta(days=PUBLISH_DAYS)).isoformat()
+    match_costs(db, since, today.isoformat())
+    db.commit()
+    rows = totals(db, since)
+    if rows:
+        request = urllib.request.Request(PROMETHEUS, json.dumps(payload(rows, now)).encode(),
+                                         {"Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=60):
+            pass
+        db.executemany("insert or ignore into published values (?, ?, ?)", [r[:3] for r in rows])
+        db.commit()
+    return len(rows)
+
+
 # Report -----------------------------------------------------------------------------------------
 
 def short(n: float) -> str:
@@ -447,7 +525,7 @@ def report(db: sqlite3.Connection, days: list[str]) -> list[str]:
 
 def open_db(path: str) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    db = sqlite3.connect(path)
+    db = sqlite3.connect(path, timeout=120)  # a scheduled run and one by hand can meet
     db.executescript(SCHEMA)
     return db
 
@@ -459,6 +537,7 @@ def main() -> int:
     parser.add_argument("--db", default=os.path.join(os.path.expanduser("~"), ".claude-usage", "usage.db"))
     parser.add_argument("--no-gh", action="store_true", help="do not ask GitHub for merged pull requests")
     parser.add_argument("--no-stack", action="store_true", help="do not compare with the local stack")
+    parser.add_argument("--publish", action="store_true", help="send the daily totals to the local stack")
     args = parser.parse_args()
 
     folders = [pathlib.Path(f) for f in args.config] if args.config else config_folders()
@@ -469,6 +548,14 @@ def main() -> int:
     db = open_db(args.db)
     started = time.monotonic()
     read, failed = ingest(db, folders)
+    if args.publish:
+        try:
+            sent = publish(db, dt.datetime.now(dt.timezone.utc))
+        except (OSError, ValueError, KeyError) as e:
+            print(f"Not published: {type(e).__name__} {e}", file=sys.stderr)
+            return 1
+        print(f"Published {sent} rows from {read} log files; {failed} could not be read")
+        return 0
     today = dt.date.today()
     days = [(today - dt.timedelta(days=n)).isoformat() for n in range(max(args.days, 1) - 1, -1, -1)]
     note = "" if args.no_gh else merged_pull_requests(db, days[0])

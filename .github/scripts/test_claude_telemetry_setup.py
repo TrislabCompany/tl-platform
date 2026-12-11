@@ -2,6 +2,7 @@
 
 import importlib.util
 import pathlib
+import subprocess
 import unittest
 
 PATH = pathlib.Path(__file__).resolve().parents[2] / "observability" / "claude-code" / "setup.py"
@@ -22,6 +23,41 @@ class SetupTest(unittest.TestCase):
         before = {"theme": "dark", "env": {"A": "1"}}
         self.assertEqual(setup.apply(setup.apply(before, "main"), None), before)
         self.assertEqual(setup.apply(setup.apply({}, "main"), None), {})
+
+
+class ScheduleTest(unittest.TestCase):
+    def runner(self, listed: str = "", code: int = 0, error: str = ""):
+        calls = []
+
+        def run(command, **kwargs):
+            calls.append((command, kwargs.get("input")))
+            if command == ["crontab", "-l"]:
+                return subprocess.CompletedProcess(command, code, listed, error)
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        return run, calls
+
+    def test_the_crontab_keeps_other_lines_and_one_of_ours(self):
+        other = "0 3 * * * backup\n"
+        once = setup.crontab(other, True, "/usr/bin/python3", "/some folder/usage.py")
+        self.assertEqual(setup.crontab(once, True, "/usr/bin/python3", "/some folder/usage.py"), once)
+        self.assertIn("*/30 * * * * /usr/bin/python3 '/some folder/usage.py' --publish", once)
+        self.assertEqual(setup.crontab(once, False, "/usr/bin/python3", "/some folder/usage.py"), other)
+
+    def test_a_crontab_that_cannot_be_read_is_not_written_over(self):
+        run, calls = self.runner(code=1, error="permission denied")
+        self.assertEqual(setup.schedule(True, "Linux", "python3", run), "permission denied")
+        self.assertEqual(len(calls), 1)
+        run, calls = self.runner(code=1, error="no crontab for someone")
+        self.assertEqual(setup.schedule(True, "Linux", "python3", run), "")
+        self.assertIn("--publish", calls[1][1])
+
+    def test_windows_runs_on_battery_and_takes_a_path_as_it_is(self):
+        script = setup.windows_task(True, "C:\\O'Neil\\pythonw.exe", "C:\\a $b\\usage.py")
+        self.assertIn("-Execute 'C:\\O''Neil\\pythonw.exe'", script)
+        self.assertIn("-Argument '\"C:\\a $b\\usage.py\" --publish'", script)
+        self.assertIn("-AllowStartIfOnBatteries", script)
+        self.assertIn("Unregister-ScheduledTask", setup.windows_task(False, "python", "usage.py"))
 
 
 if __name__ == "__main__":

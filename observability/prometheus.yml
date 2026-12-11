@@ -7,4 +7,5 @@ otlp:
     - stage
 storage:
   tsdb:
-    out_of_order_time_window: 30m
+    # usage.py --publish stores each day's totals at that day and sends them again as they grow.
+    out_of_order_time_window: 8760h

@@ -15,12 +15,28 @@ Run from this folder, in a checkout that stays: the containers read their config
 ```bash
 docker compose up -d
 python check.py --wait 90
-python claude-code/setup.py            # switch Claude Code's export on; new sessions only
+python claude-code/setup.py            # export on (new sessions only) and the job below
 ```
 
-Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for today. The **Repository** list at the top limits every panel to one repository; **(not labelled)** is what arrived without a repository name, so the choices add up to **All**. **Cost by source** splits the cost into the main session, each kind of subagent and the requests Claude Code makes by itself. **Sessions by cost** lists every session with its cost, requests and largest context.
+Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for today. The **Repository** list at the top limits every panel to one repository; **(not labelled)** is what has no repository name, so the choices add up to **All**. The panels count by one of [two rules](#two-rules-for-the-repository). **Cost by source** splits the cost into the main session, each kind of subagent and the requests Claude Code makes by itself. **Sessions by cost** lists every session with its cost, requests and largest context.
 
-`python claude-code/setup.py --off` switches the export off. `docker compose down` stops the stack and keeps the data; `down -v` deletes it. The containers start again with Docker.
+`python claude-code/setup.py --off` switches the export off and removes the job. `docker compose down` stops the stack and keeps the data; `down -v` deletes it. The containers start again with Docker.
+
+## Two rules for the repository
+
+| Panels | A request counts under | Source |
+| --- | --- | --- |
+| All above the row **By the repository worked in** | the repository the session started in; a subagent counts under its session | what Claude Code sends as it runs |
+| **By repository worked in** and **By day, repository worked in and branch** | the repository and branch the agent worked in, as [`usage.py`](#summary-of-the-session-logs) works them out | the session logs |
+
+They differ when a session of one repository sends a worker to build in another.
+
+The second pair gets its numbers from a job that `setup.py` adds for your user: `usage.py --publish`, every 30 minutes, as a scheduled task on Windows and a crontab line elsewhere, both named `tl-observability usage`. It reads the logs, takes each request's cost from the stack by its request id, and sends Prometheus the day, repository, branch, requests, tokens, cost and requests without a cost. Nothing else. Each run sends every day again, so running it twice changes no total. When the stack is down it still saves the totals and sends them next time. By hand: `python claude-code/usage.py --publish`.
+
+- **Time range:** a day shows when its start (local midnight) is inside the range, and always whole. **Last 24 hours** shows today only.
+- **Cost** is what Claude Code reported for the request. **Requests without cost** never reached the stack, for example because the export was off; nothing is estimated.
+- **Side requests** are not in the logs: only the panels above the row count them.
+- The job runs the checkout `setup.py` was run from, so run it from one that stays. It reads `~/.claude` and `~/.claude-*`; it does not see a `CLAUDE_CONFIG_DIR` set elsewhere.
 
 ## Ports
 
@@ -67,7 +83,7 @@ It reads the logs of every config folder it finds (`CLAUDE_CONFIG_DIR`, `~/.clau
 - the text each tool returned, and commands by their first word;
 - per day, the logs' tokens against the stack's, and the sessions the stack did not receive.
 
-The totals go to `~/.claude-usage/usage.db` (`--db`), outside any repository, and stay after Claude Code deletes the logs. Claude Code keeps logs for 30 days by default, so run it at least that often. The file holds ids, times, counts, tool, repository, branch and config folder names, and the first word of commands, and no path. A word that does not look like a program name is not kept.
+The totals go to `~/.claude-usage/usage.db` (`--db`), outside any repository, and stay after Claude Code deletes the logs. Claude Code keeps logs for 30 days by default, so run it at least that often. The file holds ids, times, counts, reported costs, tool, repository, branch and config folder names, and the first word of commands, and no path. A word that does not look like a program name is not kept.
 
 - **Repository and branch** come from each log line's folder and branch. A subagent counts in the checkout it changed or ran commands in, if its tool calls name one: workers start in the orchestrator's folder and build in a worktree. A removed worktree `<repository>-<topic>` counts as branch `<topic>` of that repository. The branch is the one the log line names; for a subagent that worked in another checkout than it started in, it is the one checked out when it was first counted, and a later run does not replace it.
 - **Merged pull requests** are every one merged in the repositories the sessions worked in, asked from GitHub with `gh` (`--no-gh` skips it).
@@ -78,15 +94,15 @@ The totals go to `~/.claude-usage/usage.db` (`--db`), outside any repository, an
 
 Every metric and event carries `host`, `lane` and `stage`, so work can be compared. `setup.py --lane <name> --stage <n>` sets them for every session on the computer (default: `main`, `0`). One value per terminal window is not set up yet.
 
-Each also carries `vcs.repository.name`: Claude Code takes it once per session from the `origin` remote of the folder it starts in, so a worktree counts under its repository (Claude Code 2.1.269 or later). A folder without such a remote shows as "(not labelled)". The branch is not sent.
+Each also carries `vcs.repository.name`: Claude Code takes it once per session from the `origin` remote of the folder it starts in, so a worktree counts under its repository (Claude Code 2.1.269 or later). A folder without such a remote shows as "(not labelled)". The branch is not sent; the [panels by repository worked in](#two-rules-for-the-repository) take it from the logs.
 
-After pulling a change here, run `python claude-code/setup.py` again (with the same `--lane` and `--stage`), `docker compose up -d --force-recreate collector`, and start new sessions.
+After pulling a change here, run `python claude-code/setup.py` again (with the same `--lane` and `--stage`), `docker compose up -d --force-recreate collector prometheus grafana`, and start new sessions.
 
 ## The numbers
 
 - **Tokens, logs against stack:** compare `usage.py`'s daily tokens with the panel "Main session against subagents" (main plus subagents). "Tokens" also counts the side requests.
 - **Cost** is Claude Code's own estimate at list prices. A subscription does not bill it.
-- The dashboard's totals come from the events in Loki, one per model request, so they are exact for the chosen time range. They reach back one year, as the metrics in Prometheus do.
+- The totals above the row **By the repository worked in** come from the events in Loki, one per model request, so they are exact for the chosen time range. They reach back one year, as the metrics in Prometheus do.
 
 ## Not yet
 

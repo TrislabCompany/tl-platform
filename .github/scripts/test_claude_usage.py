@@ -208,5 +208,64 @@ class IngestTest(unittest.TestCase):
         self.assertIn("export is off", text)
 
 
+class PublishTest(unittest.TestCase):
+    NOW = dt.datetime(2026, 1, 16, 9, 30, tzinfo=dt.timezone.utc)
+
+    def setUp(self):
+        self.db = usage.open_db(":memory:")
+        self.addCleanup(self.db.close)
+        for key, request_id, repo, branch in (("a", "req-a", "tl-one", "main"), ("b", "req-b", "tl-two", "topic"),
+                                              ("c", "req-c", "tl-two", "topic"), ("d", None, usage.NONE, "")):
+            self.db.execute("insert into request values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (key, request_id, TS, DAY, "session-1", "", repo, branch, 1, 2, 30, 4))
+
+    def publish(self, events):
+        sent = []
+
+        def urlopen(request, timeout):
+            sent.append(json.loads(request.data))
+            return mock.MagicMock()
+
+        with mock.patch.object(usage, "stack_events", return_value=events), \
+                mock.patch.object(usage.urllib.request, "urlopen", urlopen):
+            usage.publish(self.db, self.NOW)
+        return sent[0]["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+
+    def test_cost_is_the_reported_one_by_request_id_and_the_rest_is_counted(self):
+        events = [{"request_id": "req-a", "cost_usd": "0.5"}, {"request_id": "req-b", "cost_usd": "0.25"},
+                  {"request_id": "side-request", "cost_usd": "9"}]
+        self.publish(events)
+        rows = [(DAY, usage.NONE, "", 1, 37, 0.0, 1), (DAY, "tl-one", "main", 1, 37, 0.5, 0),
+                (DAY, "tl-two", "topic", 2, 74, 0.25, 1)]
+        self.assertEqual(usage.totals(self.db, DAY), rows)
+        self.publish(events)  # again: the same totals
+        self.assertEqual(usage.totals(self.db, DAY), rows)
+        self.publish([])  # a cost once matched is kept
+        self.assertEqual(usage.totals(self.db, DAY), rows)
+
+    def test_a_row_whose_requests_moved_is_sent_with_zeros(self):
+        self.publish([])
+        self.db.execute("update request set repo = 'tl-two', branch = 'topic' where key = 'a'")
+        self.publish([])
+        self.assertIn((DAY, "tl-one", "main", 0, 0, 0.0, 0), usage.totals(self.db, DAY))
+        self.assertEqual(sum(r[3] for r in usage.totals(self.db, DAY)), 4)
+
+    def test_sends_only_day_repository_branch_and_numbers(self):
+        metrics = self.publish([])
+        self.assertEqual([m["name"] for m in metrics], list(usage.METRICS))
+        points = [p for m in metrics for p in m["gauge"]["dataPoints"]]
+        self.assertEqual({a["key"] for p in points for a in p["attributes"]},
+                         {"day", "vcs.repository.name", "branch"})
+        self.assertNotIn("session-1", json.dumps(metrics))
+        # No repository: the label is left out, as in Claude Code's own metrics.
+        self.assertEqual(points[0]["attributes"], [{"key": "day", "value": {"stringValue": DAY}}])
+
+    def test_a_sample_is_stored_at_its_day_and_a_later_one_wins(self):
+        midnight = usage.day_bounds(DAY)[0]
+        first = usage.day_stamp(DAY, self.NOW)
+        later = usage.day_stamp(DAY, self.NOW + dt.timedelta(minutes=30))
+        self.assertTrue(midnight < first < later < midnight + 3600 * 10**9)
+
+
 if __name__ == "__main__":
     unittest.main()

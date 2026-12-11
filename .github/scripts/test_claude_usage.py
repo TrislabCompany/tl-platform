@@ -247,6 +247,47 @@ class InsightsTest(unittest.TestCase):
         self.assertNotIn("session-2", text)
         self.assertIn("Nothing was sent to a model", text)
 
+    def test_subagent_log_is_not_a_correction(self):
+        write(self.config / "projects" / "p" / "session-1" / "subagents" / "agent-1.jsonl",
+              [{"type": "user", "sessionId": "session-3", "timestamp": TS, "message": {"content": "No, stop"}}])
+        self.assertNotIn("session-3", self.run_insights(corrections=5))
+
+    def test_nothing_repeated(self):
+        quiet = pathlib.Path(self.tmp.name) / "quiet"
+        write(quiet / "projects" / "p" / "s.jsonl", [response("r1", [call("a", "Read", file_path="/x")], "/sample")])
+        text = "\n".join(usage.insights([quiet], [usage.local_day(TS)]))
+        self.assertIn("nothing repeated", text)
+
+    def run_main(self, *flags):
+        out = io.StringIO()
+        argv = ["--config", str(self.config), "--db", str(pathlib.Path(self.tmp.name) / "u.db"),
+                "--no-gh", "--no-stack", "--days", "3650", *flags]
+        with mock.patch.object(usage, "insights", return_value=["INSIGHTS"]) as ins, \
+                mock.patch.object(usage.sys, "stdout", out):
+            usage.main(argv)
+        return ins, out.getvalue()
+
+    def test_flags(self):
+        ins, _ = self.run_main()
+        self.assertEqual(ins.call_args.args[2], 0)
+        ins, _ = self.run_main("--corrections")
+        self.assertEqual(ins.call_args.args[2], 5)
+        ins, _ = self.run_main("--corrections", "3")
+        self.assertEqual(ins.call_args.args[2], 3)
+        ins, out = self.run_main("--no-insights")
+        ins.assert_not_called()
+        self.assertNotIn("INSIGHTS", out)
+
+    def test_console_that_cannot_print_a_name(self):
+        raw = io.BytesIO()
+        console = io.TextIOWrapper(raw, encoding="cp1252", errors="strict")
+        with mock.patch.object(usage, "insights", return_value=["file \u0161\u4e2d.txt"]), \
+                mock.patch.object(usage.sys, "stdout", console):
+            usage.main(["--config", str(self.config), "--db", str(pathlib.Path(self.tmp.name) / "u.db"),
+                        "--no-gh", "--no-stack"])
+        console.flush()
+        self.assertIn(b"file", raw.getvalue())
+
     def test_nothing_is_stored(self):
         db = usage.open_db(str(pathlib.Path(self.tmp.name) / "usage.db"))
         self.addCleanup(db.close)

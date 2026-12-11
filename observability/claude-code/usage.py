@@ -535,6 +535,14 @@ CORRECTION = re.compile(r"\s*(no\b|nope|stop\b|wrong|don'?t|do not|not what|that
                         r"undo|revert|why did you|you (should|shouldn'?t|forgot|didn'?t|missed))", re.I)
 
 
+def readable(path: pathlib.Path):
+    """The records of a log one at a time; a file that cannot be read gives none."""
+    try:
+        yield from records(path)
+    except OSError:
+        return
+
+
 def one_line(text, limit: int) -> str:
     text = " ".join(str(text).split())
     return text if len(text) <= limit else text[:limit - 3] + "..."
@@ -556,11 +564,7 @@ def insights(folders: list[pathlib.Path], days: list[str], corrections: int = 0)
     for folder in folders:
         for path in sorted((folder / "projects").rglob("*.jsonl")):
             sent: dict[str, tuple] = {}  # tool id -> (name, what it did)
-            try:
-                lines = list(records(path))
-            except OSError:
-                continue
-            for r in lines:
+            for r in readable(path):
                 session, ts = r.get("sessionId"), r.get("timestamp")
                 if not session or not ts or local_day(ts) not in days:
                     continue
@@ -685,7 +689,7 @@ def open_db(path: str) -> sqlite3.Connection:
     return db
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Summarise Claude Code's local session logs.")
     parser.add_argument("--days", type=int, default=7, help="days to show, today included (default 7)")
     parser.add_argument("--config", action="append", help="a Claude Code config folder (default: all found)")
@@ -697,7 +701,9 @@ def main() -> int:
                         help="also list the N (default 5) sessions with the most corrections and a ready prompt; "
                              "nothing is sent to a model")
     parser.add_argument("--no-insights", action="store_true", help="skip repeated reads, failures and long outputs")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):  # a Windows console cannot print every file name
+        sys.stdout.reconfigure(errors="replace")
     if args.publish and (args.config or args.db != parser.get_default("db")):
         parser.error("--publish takes neither --db nor --config: it publishes this account's logs and totals")
 
@@ -729,6 +735,7 @@ def main() -> int:
             out += compare(db, stack_events(recent), recent, folders)
         except (OSError, ValueError, KeyError) as e:
             out += ["", f"The stack was not compared, it did not answer: {type(e).__name__}"]
+    db.close()
     print("\n".join(out))
     return 0
 

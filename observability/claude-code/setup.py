@@ -7,7 +7,7 @@ running session does not change.
 
 Also schedules `usage.py --publish` of this checkout every half hour for the current user (a Windows
 scheduled task, or a crontab line), which gives the dashboard its numbers by repository worked in;
---off removes it.
+--off removes it, unless the export is still on in another ~/.claude or ~/.claude-* folder.
 
     python observability/claude-code/setup.py [--lane <name>] [--stage <n>]
     python observability/claude-code/setup.py --off
@@ -19,6 +19,7 @@ scheduled or removed.
 import argparse
 import json
 import os
+import pathlib
 import platform
 import re
 import shlex
@@ -66,9 +67,24 @@ def apply(settings: dict, lane: str | None, stage: str = "0", host: str = "local
     return result
 
 
+def exports_elsewhere(folder: str, home: pathlib.Path) -> bool:
+    """Whether another config folder in the home folder still has the export on."""
+    for other in (home / ".claude", *home.glob(".claude-*")):
+        if os.path.normcase(os.path.abspath(other)) == os.path.normcase(os.path.abspath(folder)):
+            continue
+        try:
+            with open(other / "settings.json", encoding="utf-8-sig") as f:
+                if json.load(f).get("env", {}).get("CLAUDE_CODE_ENABLE_TELEMETRY") == "1":
+                    return True
+        except (OSError, ValueError, AttributeError):
+            pass
+    return False
+
+
 def literal(value: str) -> str:
-    """A PowerShell string that takes every character as it is."""
-    return "'" + value.replace("'", "''") + "'"
+    """A PowerShell string that takes every character as it is. PowerShell ends one at a curly single
+    quote too, and takes each of them doubled."""
+    return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", value) + "'"
 
 
 def windows_task(on: bool, python: str, script: str) -> str:
@@ -147,6 +163,9 @@ def main() -> int:
     os.replace(path + ".tmp", path)
     state = "off" if args.off else f"on (lane {args.lane}, stage {args.stage})"
     print(f"Claude Code telemetry {state}: {path}. Start a new session for it to apply.")
+    if args.off and exports_elsewhere(folder, pathlib.Path.home()):
+        print(f"Job '{TASK}' stays: the export is still on in another config folder.")
+        return 0
     problem = schedule(not args.off, platform.system())
     if problem:
         print(f"setup: the job that publishes usage by repository was not changed: {problem}", file=sys.stderr)

@@ -1,8 +1,10 @@
 """Run: python -m unittest discover -s .github/scripts -p 'test_*.py'"""
 
 import importlib.util
+import json
 import pathlib
 import subprocess
+import tempfile
 import unittest
 
 PATH = pathlib.Path(__file__).resolve().parents[2] / "observability" / "claude-code" / "setup.py"
@@ -51,6 +53,21 @@ class ScheduleTest(unittest.TestCase):
         run, calls = self.runner(code=1, error="no crontab for someone")
         self.assertEqual(setup.schedule(True, "Linux", "python3", run), "")
         self.assertIn("--publish", calls[1][1])
+
+    def test_a_curly_quote_does_not_end_a_powershell_string(self):
+        self.assertEqual(setup.literal("a'b\u2019c\u2018d\u201ae\u201bf"),
+                         "'a''b\u2019\u2019c\u2018\u2018d\u201a\u201ae\u201b\u201bf'")
+
+    def test_the_job_stays_while_another_config_folder_exports(self):
+        with tempfile.TemporaryDirectory() as home:
+            home = pathlib.Path(home)
+            for name, on in ((".claude", "1"), (".claude-two", "1")):
+                (home / name).mkdir()
+                (home / name / "settings.json").write_text(
+                    json.dumps({"env": {"CLAUDE_CODE_ENABLE_TELEMETRY": on}}), encoding="utf-8")
+            self.assertTrue(setup.exports_elsewhere(str(home / ".claude"), home))
+            (home / ".claude-two" / "settings.json").write_text("{}", encoding="utf-8")
+            self.assertFalse(setup.exports_elsewhere(str(home / ".claude"), home))
 
     def test_windows_runs_on_battery_and_takes_a_path_as_it_is(self):
         script = setup.windows_task(True, "C:\\O'Neil\\pythonw.exe", "C:\\a $b\\usage.py")

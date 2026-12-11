@@ -5,6 +5,7 @@ The logs here are made up; no line comes from a real session.
 
 import datetime as dt
 import importlib.util
+import io
 import json
 import pathlib
 import subprocess
@@ -216,55 +217,126 @@ class PublishTest(unittest.TestCase):
         self.addCleanup(self.db.close)
         for key, request_id, repo, branch in (("a", "req-a", "tl-one", "main"), ("b", "req-b", "tl-two", "topic"),
                                               ("c", "req-c", "tl-two", "topic"), ("d", None, usage.NONE, "")):
-            self.db.execute("insert into request values (?,?,?,?,?,?,?,?,?,?,?,?)",
-                            (key, request_id, TS, DAY, "session-1", "", repo, branch, 1, 2, 30, 4))
+            self.add(key, request_id, repo, branch)
+        self.stored: dict = {}  # a Prometheus: {series labels: (seconds, value)}
+        self.looked_up: list = []
 
-    def publish(self, events):
-        sent = []
+    def add(self, key, request_id, repo, branch):
+        self.db.execute("insert into request values (?,?,?,?,?,?,?,?,?,?,?,?)",
+                        (key, request_id, TS, DAY, "session-1", "", repo, branch, 1, 2, 30, 4))
 
+    def publish(self, events=(), now=NOW) -> int:
         def urlopen(request, timeout):
-            sent.append(json.loads(request.data))
+            if isinstance(request, str):  # what it holds
+                result = [{"metric": dict(labels), "values": [list(sample)]}
+                          for labels, sample in self.stored.items()]
+                return io.BytesIO(json.dumps({"data": {"result": result}}).encode())
+            for metric in json.loads(request.data)["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]:
+                for point in metric["gauge"]["dataPoints"]:
+                    labels = {a["key"].replace(".", "_"): a["value"]["stringValue"] for a in point["attributes"]}
+                    series = tuple(sorted({**labels, "__name__": metric["name"]}.items()))
+                    sample = (int(point["timeUnixNano"]) / 1e9, point["asDouble"])
+                    assert series not in self.stored or sample[0] > self.stored[series][0], "not newer"
+                    self.stored[series] = sample
             return mock.MagicMock()
 
-        with mock.patch.object(usage, "stack_events", return_value=events), \
+        def pages(days):
+            self.looked_up.append(days)
+            yield list(events)
+
+        with mock.patch.object(usage, "stack_pages", pages), \
                 mock.patch.object(usage.urllib.request, "urlopen", urlopen):
-            usage.publish(self.db, self.NOW)
-        return sent[0]["resourceMetrics"][0]["scopeMetrics"][0]["metrics"]
+            return usage.publish(self.db, now)
+
+    def value(self, metric: str, repo: str) -> float:
+        return next(v for labels, (_, v) in self.stored.items()
+                    if dict(labels)["__name__"] == metric and dict(labels).get("vcs_repository_name") == repo)
 
     def test_cost_is_the_reported_one_by_request_id_and_the_rest_is_counted(self):
         events = [{"request_id": "req-a", "cost_usd": "0.5"}, {"request_id": "req-b", "cost_usd": "0.25"},
                   {"request_id": "side-request", "cost_usd": "9"}]
         self.publish(events)
-        rows = [(DAY, usage.NONE, "", 1, 37, 0.0, 1), (DAY, "tl-one", "main", 1, 37, 0.5, 0),
-                (DAY, "tl-two", "topic", 2, 74, 0.25, 1)]
-        self.assertEqual(usage.totals(self.db, DAY), rows)
-        self.publish(events)  # again: the same totals
+        rows = {(DAY, usage.NONE, ""): (1, 37, 0.0, 1), (DAY, "tl-one", "main"): (1, 37, 0.5, 0),
+                (DAY, "tl-two", "topic"): (2, 74, 0.25, 1)}
         self.assertEqual(usage.totals(self.db, DAY), rows)
         self.publish([])  # a cost once matched is kept
         self.assertEqual(usage.totals(self.db, DAY), rows)
 
-    def test_a_row_whose_requests_moved_is_sent_with_zeros(self):
+    def test_a_request_without_a_cost_is_looked_up_again_only_for_some_days(self):
         self.publish([])
+        self.publish([{"request_id": "req-a", "cost_usd": "0.5"}])  # arrived late
+        self.assertEqual(self.value("claude_usage_cost_usd", "tl-one"), 0.5)
+        self.looked_up.clear()
+        self.publish([], now=self.NOW + dt.timedelta(days=30))
+        self.assertEqual(self.looked_up, [[]])
+
+    def test_sends_only_what_differs_and_all_again_to_an_emptied_prometheus(self):
+        self.assertEqual(self.publish(), 3)
+        self.assertEqual(self.publish(), 0)
+        self.add("e", "req-e", "tl-one", "main")
+        self.assertEqual(self.publish(), 1)  # a newer sample, also within the same minute
+        self.assertEqual(self.value("claude_usage_requests", "tl-one"), 2)
+        self.stored.clear()
+        self.assertEqual(self.publish(), 3)
+
+    def test_a_row_the_logs_no_longer_have_is_zeroed_also_with_a_new_file(self):
+        self.publish()
+        self.db.execute("delete from cost")  # as after the file was made again: nothing remembers the push
         self.db.execute("update request set repo = 'tl-two', branch = 'topic' where key = 'a'")
-        self.publish([])
-        self.assertIn((DAY, "tl-one", "main", 0, 0, 0.0, 0), usage.totals(self.db, DAY))
-        self.assertEqual(sum(r[3] for r in usage.totals(self.db, DAY)), 4)
+        self.publish()
+        self.assertEqual(self.value("claude_usage_requests", "tl-one"), 0)
+        self.assertEqual(self.value("claude_usage_requests", "tl-two"), 3)
+
+    def test_a_day_that_is_not_in_the_logs_is_left_alone(self):
+        stored = {("2025-12-01", "tl-old", ""): {m: (1, 5.0) for m in usage.METRICS}}
+        self.assertEqual(usage.changes({}, stored, {DAY}), [])
+
+    def test_a_sample_is_stored_after_its_days_midnight_and_after_the_one_there(self):
+        key, midnight = (DAY, "tl-one", "main"), usage.day_bounds(DAY)[0] // 10**6
+        row = {key: (2, 74, 0.0, 2)}
+        self.assertEqual(usage.changes(row, {}, {DAY})[0][3], midnight + 1)
+        for stored_at in (midnight + 6 * 3600_000, midnight - 6 * 3600_000):  # the time zone moved
+            stored = {key: {m: (stored_at, 1.0) for m in usage.METRICS}}
+            self.assertEqual(usage.changes(row, stored, {DAY})[0][3], max(midnight, stored_at) + 1)
+        stored = {key: {m: (midnight - 3600_000, v) for m, v in zip(usage.METRICS, row[key])}}
+        self.assertEqual(usage.changes(row, stored, {DAY})[0][3], midnight + 1)  # west: moved into its day
 
     def test_sends_only_day_repository_branch_and_numbers(self):
-        metrics = self.publish([])
-        self.assertEqual([m["name"] for m in metrics], list(usage.METRICS))
-        points = [p for m in metrics for p in m["gauge"]["dataPoints"]]
-        self.assertEqual({a["key"] for p in points for a in p["attributes"]},
-                         {"day", "vcs.repository.name", "branch"})
-        self.assertNotIn("session-1", json.dumps(metrics))
+        self.publish()
+        labels = {name for series in self.stored for name, _ in series}
+        self.assertEqual(labels, {"__name__", "day", "vcs_repository_name", "branch"})
+        self.assertNotIn("session-1", json.dumps(list(self.stored)))
         # No repository: the label is left out, as in Claude Code's own metrics.
-        self.assertEqual(points[0]["attributes"], [{"key": "day", "value": {"stringValue": DAY}}])
+        self.assertIn((("__name__", "claude_usage_requests"), ("day", DAY)), self.stored)
 
-    def test_a_sample_is_stored_at_its_day_and_a_later_one_wins(self):
-        midnight = usage.day_bounds(DAY)[0]
-        first = usage.day_stamp(DAY, self.NOW)
-        later = usage.day_stamp(DAY, self.NOW + dt.timedelta(minutes=30))
-        self.assertTrue(midnight < first < later < midnight + 3600 * 10**9)
+    def test_the_scheduled_run_keeps_its_last_result(self):
+        with tempfile.TemporaryDirectory() as folder:
+            args = mock.Mock(db=str(pathlib.Path(folder) / "usage.db"))
+            with mock.patch.object(usage, "publish", side_effect=OSError("refused " + "x" * 2000)), \
+                    mock.patch.object(usage, "open_db", lambda path: self.db), \
+                    mock.patch("sys.stderr", io.StringIO()):
+                self.assertEqual(usage.scheduled(args, [pathlib.Path(folder)]), 1)
+                self.assertEqual(usage.scheduled(args, [pathlib.Path(folder)]), 1)
+            log = (pathlib.Path(folder) / "publish.log").read_text(encoding="utf-8")
+        self.assertIn("Not published: OSError refused", log)
+        self.assertEqual(len(log.splitlines()), 1)
+        self.assertLess(len(log), 600)
+
+    def test_a_scheduled_run_without_logs_says_so(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch("sys.stderr", io.StringIO()):
+            self.assertEqual(usage.scheduled(mock.Mock(db=str(pathlib.Path(folder) / "usage.db")), []), 1)
+            self.assertIn("no config folder", (pathlib.Path(folder) / "publish.log").read_text(encoding="utf-8"))
+
+
+class HomeTest(unittest.TestCase):
+    def test_a_home_folder_without_origin_gives_no_name(self):
+        with tempfile.TemporaryDirectory() as home:
+            (pathlib.Path(home) / ".git").mkdir()
+            usage.checkout.cache_clear()
+            self.addCleanup(usage.checkout.cache_clear)
+            with mock.patch.object(usage.pathlib.Path, "home", return_value=pathlib.Path(home)), \
+                    mock.patch.object(usage, "git", return_value=""):
+                self.assertIsNone(usage.checkout(home))
 
 
 if __name__ == "__main__":

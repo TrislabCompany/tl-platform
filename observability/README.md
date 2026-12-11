@@ -20,7 +20,7 @@ python claude-code/setup.py            # export on (new sessions only) and the j
 
 Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for today. The **Repository** list at the top limits every panel to one repository; **(not labelled)** is what has no repository name, so the choices add up to **All**. The panels count by one of [two rules](#two-rules-for-the-repository). **Cost by source** splits the cost into the main session, each kind of subagent and the requests Claude Code makes by itself. **Sessions by cost** lists every session with its cost, requests and largest context.
 
-`python claude-code/setup.py --off` switches the export off and removes the job. `docker compose down` stops the stack and keeps the data; `down -v` deletes it. The containers start again with Docker.
+`python claude-code/setup.py --off` switches the export off and removes the job; the job stays while another `~/.claude` or `~/.claude-*` folder still exports. `docker compose down` stops the stack and keeps the data; `down -v` deletes it. The containers start again with Docker.
 
 ## Two rules for the repository
 
@@ -31,10 +31,11 @@ Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for toda
 
 They differ when a session of one repository sends a worker to build in another.
 
-The second pair gets its numbers from a job that `setup.py` adds for your user: `usage.py --publish`, every 30 minutes, as a scheduled task on Windows and a crontab line elsewhere, both named `tl-observability usage`. It reads the logs, takes each request's cost from the stack by its request id, and sends Prometheus the day, repository, branch, requests, tokens, cost and requests without a cost. Nothing else. Each run sends every day again, so running it twice changes no total. When the stack is down it still saves the totals and sends them next time. By hand: `python claude-code/usage.py --publish`.
+The second pair gets its numbers from a job that `setup.py` adds for your user: `usage.py --publish`, every 30 minutes, as a scheduled task on Windows and a crontab line elsewhere, both named `tl-observability usage`. It reads the logs, takes each request's cost from the stack by its request id, and sends Prometheus the day, repository, branch, requests, tokens, cost and requests without a cost. Nothing else. A run sends only what differs from what Prometheus holds, so running it twice changes no total, and after `down -v` the next run sends everything again. When the stack is down it still saves the totals and sends them later. How the last run went is in `~/.claude-usage/publish.log`; an old time there means the job is not running. By hand: `python claude-code/usage.py --publish`.
 
 - **Time range:** a day shows when its start (local midnight) is inside the range, and always whole. **Last 24 hours** shows today only.
-- **Cost** is what Claude Code reported for the request. **Requests without cost** never reached the stack, for example because the export was off; nothing is estimated.
+- **Cost** is what Claude Code reported for the request. **Requests without cost** never reached the stack, for example because the export was off; nothing is estimated. They are looked up again for three days.
+- **Repository names** are the logs': a git folder without an `origin` remote shows here under its folder name, and as **(not labelled)** above the row. A folder outside git, and a home folder that is a repository without `origin`, are **(not labelled)** in both.
 - **Side requests** are not in the logs: only the panels above the row count them.
 - The job runs the checkout `setup.py` was run from, so run it from one that stays. It reads `~/.claude` and `~/.claude-*`; it does not see a `CLAUDE_CONFIG_DIR` set elsewhere.
 
@@ -59,7 +60,7 @@ All on `127.0.0.1` only, because nothing asks who you are.
 
 No prompts, answers or tool arguments: `setup.py` leaves them off, and the collector drops those fields if a sender turns them on. Claude Code always attaches the account's e-mail and ids; the collector deletes them before anything is stored, as it does the repository's owner and address and any folder paths.
 
-Counting starts when the export is switched on. Earlier use does not appear in the stack; `usage.py` reads it from the logs that are still there.
+Counting starts when the export is switched on. Earlier use does not appear in the panels above the row **By the repository worked in**. The two panels there, and `usage.py`, read it from the logs that are still there, without a cost.
 
 ## Sessions that send nothing
 

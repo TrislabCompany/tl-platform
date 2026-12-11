@@ -7,7 +7,8 @@ the local telemetry stack.
     python observability/claude-code/usage.py --publish [--config <dir>]... [--db <file>]
 
 --publish prints no summary: it sends the stack's Prometheus the requests, tokens and reported cost per
-day, repository worked in and branch. setup.py schedules it.
+day, repository worked in and branch, where they differ from what it holds, and writes how it went to
+publish.log beside the SQLite file. setup.py schedules it.
 
 The totals are added to a SQLite file outside the repository (~/.claude-usage/usage.db), so they stay
 after Claude Code deletes the logs. It holds ids, times, counts, reported costs, tool, repository, branch
@@ -21,6 +22,7 @@ import argparse
 import datetime as dt
 import functools
 import json
+import math
 import os
 import pathlib
 import re
@@ -35,8 +37,9 @@ import urllib.request
 LOKI = "http://127.0.0.1:13100/loki/api/v1/query_range"
 LOKI_DAYS = 30  # observability/loki.yaml keeps events this long
 PROMETHEUS = "http://127.0.0.1:19090/api/v1/otlp/v1/metrics"
+HELD = "http://127.0.0.1:19090/api/v1/query"
 PUBLISH_DAYS = 364  # inside Prometheus's retention and out-of-order window
-VERSIONS = dt.datetime(2026, 1, 1, tzinfo=dt.timezone.utc)  # see day_stamp
+RETRY_DAYS = 3  # a request the stack had no cost for is looked up again this long
 METRICS = ("claude_usage_requests", "claude_usage_tokens", "claude_usage_cost_usd",
            "claude_usage_requests_without_cost")
 KINDS = ("input", "output", "cache_read", "cache_write")
@@ -61,7 +64,6 @@ create table if not exists repo (name text primary key, slug text);
 create table if not exists pr (repo text, number int, day text, branch text, primary key (repo, number));
 create table if not exists meta (key text primary key, value text);
 create table if not exists cost (request_id text primary key, usd real);
-create table if not exists published (day text, repo text, branch text, primary key (day, repo, branch));
 """
 
 
@@ -141,6 +143,8 @@ def checkout(path: str) -> tuple[str, str, str] | None:
                     return name, slug, gone.name[len(sibling.name) + 1:]
         if (folder / ".git").exists():
             name, slug = repository(git(str(folder), "remote", "get-url", "origin"))
+            if not name and folder == pathlib.Path.home():  # its name is the account's name
+                return None
             # Lower case, as Claude Code's own telemetry writes it.
             return (name or folder.name).lower(), slug, git(str(folder), "branch", "--show-current")
     return None
@@ -305,9 +309,9 @@ def day_bounds(day: str, zone: dt.tzinfo | None = None) -> tuple[int, int]:
     return tuple(int(m.replace(tzinfo=zone).timestamp()) * 10**9 for m in (midnight, midnight + dt.timedelta(days=1)))
 
 
-def stack_events(days: list[str]) -> list[dict]:
-    """The model requests the stack received on these local days. Raises OSError when it does not answer."""
-    events = []
+def stack_pages(days: list[str]):
+    """The model requests the stack received on these local days, a page at a time. Raises OSError when it
+    does not answer."""
     for day in days:
         start, end = day_bounds(day)
         while start < end:
@@ -317,11 +321,14 @@ def stack_events(days: list[str]) -> list[dict]:
             with urllib.request.urlopen(f"{LOKI}?{query}", timeout=30) as response:
                 streams = json.load(response)["data"]["result"]
             page = [(int(ts), s["stream"]) for s in streams for ts, _ in s["values"]]
-            events += [{**stream, "day": day, "ns": ns} for ns, stream in page]
+            yield [{**stream, "day": day, "ns": ns} for ns, stream in page]
             if len(page) < 5000:
                 break
             start = max(ns for ns, _ in page) + 1
-    return events
+
+
+def stack_events(days: list[str]) -> list[dict]:
+    return [event for page in stack_pages(days) for event in page]
 
 
 def in_logs(query_source: str) -> bool:
@@ -401,67 +408,113 @@ def not_received(db: sqlite3.Connection, received: set, events: list[dict], days
 # Publishing -------------------------------------------------------------------------------------
 
 def match_costs(db: sqlite3.Connection, since: str, today: str) -> None:
-    """Keep the cost the stack reports for each request that is in the logs and has none yet."""
-    wanted = {request_id: day for request_id, day in db.execute(
-        "select request_id, day from request where day >= ? and request_id is not null "
-        "and request_id not in (select request_id from cost)", (since,))}
+    """Keep the cost the stack reports for each request in the logs. A request is looked up once; one
+    without a cost, kept as null, is looked up again for RETRY_DAYS."""
+    retry = (dt.date.fromisoformat(today) - dt.timedelta(days=RETRY_DAYS)).isoformat()
+    wanted = dict(db.execute(
+        "select r.request_id, r.day from request r left join cost c on c.request_id = r.request_id "
+        "where r.day >= ? and r.request_id is not null and c.usd is null "
+        "and (c.request_id is null or r.day >= ?)", (since, retry)))
     # The stack's time of a request and the log's can fall on two sides of midnight.
     days = {(dt.date.fromisoformat(day) + dt.timedelta(days=n)).isoformat()
             for day in set(wanted.values()) for n in (-1, 0, 1)}
-    for event in stack_events(sorted(d for d in days if d <= today)):
-        if event.get("request_id") in wanted and event.get("cost_usd"):
-            db.execute("insert or replace into cost values (?, ?)", (event["request_id"], float(event["cost_usd"])))
+    found = {}
+    for page in stack_pages(sorted(d for d in days if d <= today)):
+        found.update((e["request_id"], float(e["cost_usd"])) for e in page
+                     if e.get("request_id") in wanted and e.get("cost_usd"))
+    db.executemany("insert or replace into cost values (?, ?)", [(i, found.get(i)) for i in wanted])
 
 
-def totals(db: sqlite3.Connection, since: str) -> list[tuple]:
-    """(day, repository, branch, requests, tokens, reported cost, requests without a cost). A row sent
-    before whose requests have since moved to another repository or branch comes with zeros."""
-    rows = {tuple(r[:3]): tuple(r[3:]) for r in db.execute(
+def totals(db: sqlite3.Connection, since: str) -> dict[tuple, tuple]:
+    """(day, repository, branch): (requests, tokens, reported cost, requests without a cost)."""
+    return {tuple(r[:3]): tuple(r[3:]) for r in db.execute(
         "select r.day, r.repo, r.branch, count(*), sum(r.input+r.output+r.cache_read+r.cache_write), "
         "total(c.usd), sum(c.usd is null) from request r left join cost c on c.request_id = r.request_id "
-        "where r.day >= ? group by r.day, r.repo, r.branch", (since,))}
-    for key in db.execute("select day, repo, branch from published where day >= ?", (since,)):
-        rows.setdefault(tuple(key), (0, 0, 0.0, 0))
-    return [(*key, *values) for key, values in sorted(rows.items())]
+        "where r.day >= ? group by r.day, r.repo, r.branch order by r.day, r.repo, r.branch", (since,))}
 
 
-def day_stamp(day: str, now: dt.datetime) -> int:
-    """The nanoseconds a day's sample is stored at: just after its local midnight, so that the dashboard's
-    time range chooses days, and a millisecond later for each minute of VERSIONS that has passed, so that
-    the newest sample of a day is the one Prometheus returns."""
-    return day_bounds(day)[0] + int((now - VERSIONS).total_seconds() // 60) * 10**6
+def held(now: dt.datetime) -> dict[tuple, dict]:
+    """What Prometheus holds: (day, repository, branch): {metric: (milliseconds, value)}, the newest sample
+    of each. Raises OSError when it does not answer."""
+    query = urllib.parse.urlencode({"query": f'{{__name__=~"{"|".join(METRICS)}"}}[{PUBLISH_DAYS + 3}d]',
+                                    "time": int(now.timestamp()) + 2 * 86400})
+    with urllib.request.urlopen(f"{HELD}?{query}", timeout=60) as response:
+        series = json.load(response)["data"]["result"]
+    out: dict[tuple, dict] = {}
+    for one in series:
+        labels = one["metric"]
+        key = (labels.get("day", ""), labels.get("vcs_repository_name", NONE), labels.get("branch", ""))
+        when, value = one["values"][-1]
+        out.setdefault(key, {})[labels["__name__"]] = (round(when * 1000), float(value))
+    return out
 
 
-def payload(rows: list[tuple], now: dt.datetime) -> dict:
+def changes(rows: dict[tuple, tuple], stored: dict[tuple, dict], days: set[str]) -> list[tuple]:
+    """(day, repository, branch, milliseconds, requests, tokens, cost, without cost) of what to send.
+
+    A row goes when a number differs from the stored one. A stored row of a day in the logs that the logs
+    no longer have, because its requests moved or the SQLite file was made again, goes with zeros. A
+    sample is stored just after its day's local midnight, so that the dashboard's time range chooses
+    days, and after the row's newest one, so that it is the one returned whatever the time zone was."""
+    gone = {key: (0, 0, 0.0, 0) for key in stored if key not in rows and key[0] in days}
+    out = []
+    for key, values in sorted({**rows, **gone}.items()):
+        old = stored.get(key, {})
+        midnight = day_bounds(key[0])[0] // 10**6
+        newest = max((when for when, _ in old.values()), default=0)
+        same = all(m in old and math.isclose(old[m][1], v, abs_tol=1e-9) for m, v in zip(METRICS, values))
+        if not same or newest <= midnight:  # the time zone moved west: before this day's midnight
+            out.append((*key, max(midnight, newest) + 1, *values))
+    return out
+
+
+def payload(rows: list[tuple]) -> dict:
     """The rows as OTLP metrics. Nothing but the day, repository, branch and four numbers."""
     points: dict[str, list] = {name: [] for name in METRICS}
-    for day, repo, branch, *values in rows:
+    for day, repo, branch, milliseconds, *values in rows:
         labels = {"day": day, "vcs.repository.name": "" if repo == NONE else repo, "branch": branch}
         attributes = [{"key": k, "value": {"stringValue": v}} for k, v in labels.items() if v]
-        stamp = str(day_stamp(day, now))
         for name, value in zip(METRICS, values):
-            points[name].append({"attributes": attributes, "timeUnixNano": stamp, "asDouble": value})
+            points[name].append({"attributes": attributes, "timeUnixNano": str(milliseconds * 10**6),
+                                 "asDouble": value})
     return {"resourceMetrics": [{
         "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "claude-usage"}}]},
         "scopeMetrics": [{"metrics": [{"name": name, "gauge": {"dataPoints": p}} for name, p in points.items()]}]}]}
 
 
 def publish(db: sqlite3.Connection, now: dt.datetime) -> int:
-    """Send the totals to Prometheus and return the number of rows. Raises OSError when the stack does not
-    answer. Every row is sent whole each time, so sending twice adds nothing."""
+    """Send Prometheus the totals it does not hold yet and return the number of rows. Raises OSError when
+    the stack does not answer."""
     today = now.astimezone().date()
     since = (today - dt.timedelta(days=PUBLISH_DAYS)).isoformat()
     match_costs(db, since, today.isoformat())
     db.commit()
-    rows = totals(db, since)
+    days = {day for day, in db.execute("select distinct day from request where day >= ?", (since,))}
+    rows = changes(totals(db, since), held(now), days)
     if rows:
-        request = urllib.request.Request(PROMETHEUS, json.dumps(payload(rows, now)).encode(),
+        request = urllib.request.Request(PROMETHEUS, json.dumps(payload(rows)).encode(),
                                          {"Content-Type": "application/json"})
         with urllib.request.urlopen(request, timeout=60):
             pass
-        db.executemany("insert or ignore into published values (?, ?, ?)", [r[:3] for r in rows])
-        db.commit()
     return len(rows)
+
+
+def scheduled(args: argparse.Namespace, folders: list[pathlib.Path]) -> int:
+    """--publish. The scheduled run has no window, so its last result is kept in publish.log."""
+    try:
+        if not folders:
+            raise FileNotFoundError("no config folder with session logs")
+        db = open_db(args.db)
+        read, failed = ingest(db, folders)
+        sent = publish(db, dt.datetime.now(dt.timezone.utc))
+        code, result = 0, f"Published {sent} changed rows from {read} log files; {failed} could not be read"
+    except Exception as e:  # whatever it is, the log must say it
+        code, result = 1, f"Not published: {type(e).__name__} {e}"[:500]
+    print(result, file=sys.stderr if code else sys.stdout)
+    log = pathlib.Path(args.db).with_name("publish.log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_text(f"{dt.datetime.now().isoformat(timespec='seconds')} {result}\n", encoding="utf-8")
+    return code
 
 
 # Report -----------------------------------------------------------------------------------------
@@ -542,20 +595,14 @@ def main() -> int:
 
     folders = [pathlib.Path(f) for f in args.config] if args.config else config_folders()
     folders = [f for f in folders if (f / "projects").is_dir()]
-    if not folders:
+    if not folders and not args.publish:
         print("usage: no config folder with session logs (projects/); name one with --config", file=sys.stderr)
         return 1
+    if args.publish:
+        return scheduled(args, folders)
     db = open_db(args.db)
     started = time.monotonic()
     read, failed = ingest(db, folders)
-    if args.publish:
-        try:
-            sent = publish(db, dt.datetime.now(dt.timezone.utc))
-        except (OSError, ValueError, KeyError) as e:
-            print(f"Not published: {type(e).__name__} {e}", file=sys.stderr)
-            return 1
-        print(f"Published {sent} rows from {read} log files; {failed} could not be read")
-        return 0
     today = dt.date.today()
     days = [(today - dt.timedelta(days=n)).isoformat() for n in range(max(args.days, 1) - 1, -1, -1)]
     note = "" if args.no_gh else merged_pull_requests(db, days[0])

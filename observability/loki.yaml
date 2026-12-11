@@ -1,4 +1,4 @@
-# One process, files on a volume, events kept 30 days.
+# One process, files on a volume, events kept one year.
 auth_enabled: false
 
 server:
@@ -26,7 +26,9 @@ schema_config:
         period: 24h
 
 limits_config:
-  retention_period: 720h
+  retention_period: 8760h
+  # Loki refuses a longer query than this; its default is 30 days.
+  max_query_length: 8784h
   allow_structured_metadata: true
 
 compactor:

@@ -84,7 +84,10 @@ It reads the logs of every config folder it finds (`CLAUDE_CONFIG_DIR`, `~/.clau
 
 - per day, repository and branch: sessions, subagents, requests, tokens, the share of subagents, context size per request and merged pull requests;
 - the text each tool returned, and commands by their first word;
+- from the logs of the days shown, for this run only (`--no-insights` skips it): files read more than once in a session, commands that failed more than once with the first line of their error, and the longest outputs by command. File names, commands and errors appear on screen only; the totals file below gets none of them;
 - per day, the logs' tokens against the stack's, and the sessions the stack did not receive.
+
+`--corrections [N]` also lists the N (default 5) sessions with the most corrections, that is user messages that start like one ("no", "stop", "wrong", "don't", "that's not", "instead", "actually", "undo", "revert", "you forgot"); it is a heuristic and misses corrections worded another way, with their log file and a ready prompt. It calls no model and costs nothing: to have a model read them, paste the prompt into Claude Code yourself.
 
 The totals go to `~/.claude-usage/usage.db` (`--db`), outside any repository, and stay after Claude Code deletes the logs. Claude Code keeps logs for 30 days by default, so run it at least that often. The file holds ids, times, counts, reported costs, tool, repository, branch and config folder names, and the first word of commands, and no path. A word that does not look like a program name is not kept.
 

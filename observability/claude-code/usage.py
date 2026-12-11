@@ -531,6 +531,100 @@ def scheduled(args: argparse.Namespace, folders: list[pathlib.Path]) -> int:
 
 # Report -----------------------------------------------------------------------------------------
 
+CORRECTION = re.compile(r"\s*(no\b|nope|stop\b|wrong|don'?t|do not|not what|that'?s not|that is not|instead|actually|"
+                        r"undo|revert|why did you|you (should|shouldn'?t|forgot|didn'?t|missed))", re.I)
+
+
+def readable(path: pathlib.Path):
+    """The records of a log one at a time; a file that cannot be read gives none."""
+    try:
+        yield from records(path)
+    except OSError:
+        return
+
+
+def one_line(text, limit: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
+def result_text(content) -> str:
+    if isinstance(content, str):
+        return content
+    return "\n".join(b.get("text", "") for b in content or [] if isinstance(b, dict) and isinstance(b.get("text"), str))
+
+
+def insights(folders: list[pathlib.Path], days: list[str], corrections: int = 0) -> list[str]:
+    """Read the logs again for what the stored totals must not hold: file names, commands and error
+    lines. Everything is printed and dropped; nothing is written anywhere."""
+    reads: dict[tuple, int] = {}  # (session, file) -> times read
+    fails: dict[tuple, int] = {}  # (command, error line) -> times
+    outputs: list[tuple] = []  # (bytes, name, command)
+    corrected: dict[str, list] = {}  # session -> [corrections, log file]
+    for folder in folders:
+        for path in sorted((folder / "projects").rglob("*.jsonl")):
+            sent: dict[str, tuple] = {}  # tool id -> (name, what it did)
+            for r in readable(path):
+                session, ts = r.get("sessionId"), r.get("timestamp")
+                if not session or not ts or local_day(ts) not in days:
+                    continue
+                message = r.get("message") or {}
+                content = message.get("content")
+                if r["type"] == "user" and corrections and "subagents" not in path.parts and isinstance(content, str) \
+                        and CORRECTION.match(content):
+                    entry = corrected.setdefault(session, [0, str(path)])
+                    entry[0] += 1
+                for b in content if isinstance(content, list) else []:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "tool_use":
+                        given = b.get("input") or {}
+                        name = b.get("name", "")
+                        if name == "Read" and given.get("file_path"):
+                            key = (session, str(given["file_path"]))
+                            reads[key] = reads.get(key, 0) + 1
+                        sent[b.get("id")] = (name, str(given.get("command", "")) if name in ("Bash", "PowerShell") else "")
+                    elif b.get("type") == "tool_result" and b.get("tool_use_id") in sent:
+                        name, command = sent[b["tool_use_id"]]
+                        if command:
+                            outputs.append((result_bytes(b.get("content")), name, command))
+                            if b.get("is_error"):
+                                error = next((l for l in result_text(b.get("content")).splitlines() if l.strip()), "")
+                                key = (one_line(command, 80), one_line(error, 100))
+                                fails[key] = fails.get(key, 0) + 1
+    out = ["", "Looked up in the logs for this run only, never stored:"]
+    extra: dict[str, int] = {}
+    for (_, f), n in reads.items():
+        if n > 1:
+            extra[f] = extra.get(f, 0) + n - 1
+    if extra:
+        out.append("  Files read again within a session (reads beyond the first):")
+        out += [f"    {n:>4}x  {one_line(f, 100)}" for f, n in sorted(extra.items(), key=lambda i: -i[1])[:10]]
+    repeated = sorted(((n, k) for k, n in fails.items() if n > 1), reverse=True)[:10]
+    if repeated:
+        out.append("  Commands that failed more than once, with their error:")
+        out += [f"    {n:>4}x  {c}  ->  {e}" for n, (c, e) in repeated]
+    if outputs:
+        out.append("  Longest outputs by command:")
+        out += [f"    {short(size):>7}B  {name}: {one_line(c, 90)}" for size, name, c in sorted(outputs, reverse=True)[:10]]
+    if len(out) == 2:
+        out.append("  nothing repeated")
+    if corrections:
+        worst = sorted(corrected.items(), key=lambda i: -i[1][0])[:corrections]
+        out += ["", "Sessions with the most corrections (a message that starts like one: no, stop, wrong, "
+                    "don't, instead, actually...):"]
+        if not worst:
+            out.append("  none")
+        for session, (n, path) in worst:
+            out.append(f"  {n:>3}  {session}  {path}")
+        if worst:
+            out += ["", "Nothing was sent to a model. To have one read them, paste this into Claude Code:",
+                    "  Read the session log(s) listed above. For each, find the user's corrections, say what went "
+                    "wrong each time, and suggest one rule for AGENTS.md or one skill that would have prevented "
+                    "it. Quote nothing longer than a line."]
+    return out
+
+
 def short(n: float) -> str:
     for limit, unit in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
         if n >= limit:
@@ -595,7 +689,7 @@ def open_db(path: str) -> sqlite3.Connection:
     return db
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Summarise Claude Code's local session logs.")
     parser.add_argument("--days", type=int, default=7, help="days to show, today included (default 7)")
     parser.add_argument("--config", action="append", help="a Claude Code config folder (default: all found)")
@@ -603,7 +697,13 @@ def main() -> int:
     parser.add_argument("--no-gh", action="store_true", help="do not ask GitHub for merged pull requests")
     parser.add_argument("--no-stack", action="store_true", help="do not compare with the local stack")
     parser.add_argument("--publish", action="store_true", help="send the daily totals to the local stack")
-    args = parser.parse_args()
+    parser.add_argument("--corrections", type=int, nargs="?", const=5, default=0, metavar="N",
+                        help="also list the N (default 5) sessions with the most corrections and a ready prompt; "
+                             "nothing is sent to a model")
+    parser.add_argument("--no-insights", action="store_true", help="skip repeated reads, failures and long outputs")
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):  # a Windows console cannot print every file name
+        sys.stdout.reconfigure(errors="replace")
     if args.publish and (args.config or args.db != parser.get_default("db")):
         parser.error("--publish takes neither --db nor --config: it publishes this account's logs and totals")
 
@@ -627,12 +727,15 @@ def main() -> int:
     if note:
         out.append(f"  merged pull requests are incomplete: {note}")
     out += report(db, days)
+    if not args.no_insights or args.corrections:
+        out += insights(folders, days, args.corrections)
     if not args.no_stack:
         recent = days[-LOKI_DAYS:]
         try:
             out += compare(db, stack_events(recent), recent, folders)
         except (OSError, ValueError, KeyError) as e:
             out += ["", f"The stack was not compared, it did not answer: {type(e).__name__}"]
+    db.close()
     print("\n".join(out))
     return 0
 

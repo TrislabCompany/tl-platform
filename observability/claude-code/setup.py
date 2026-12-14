@@ -2,8 +2,10 @@
 """Switch Claude Code's telemetry export to the local stack on or off.
 
 Writes the `env` block of the user's settings.json (in CLAUDE_CONFIG_DIR, or ~/.claude); every other
-setting is kept. Prompts, answers and tool details stay off. Sessions started afterwards send; a
-running session does not change.
+setting is kept. Prompts and answers stay off. Tool details are on, for the names of skills and agents;
+the local collector deletes the commands, inputs, paths and error text that come with them, so start it
+with this checkout's configuration first. Sessions started afterwards send; a running session does not
+change.
 
 Also schedules `usage.py --publish` of this checkout every half hour for the current user (a Windows
 scheduled task, or a crontab line), which gives the dashboard its numbers by repository worked in;
@@ -40,7 +42,8 @@ EXPORT = {
     "OTEL_METRICS_INCLUDE_REPOSITORY": "true",
     "OTEL_LOG_USER_PROMPTS": "0",
     "OTEL_LOG_ASSISTANT_RESPONSES": "0",
-    "OTEL_LOG_TOOL_DETAILS": "0",
+    # Real skill, agent and MCP tool names; the collector drops the rest (otel-collector.yaml).
+    "OTEL_LOG_TOOL_DETAILS": "1",
 }
 LABELS = "OTEL_RESOURCE_ATTRIBUTES"
 TASK = "tl-observability usage"  # the scheduled task's name, and the mark of the crontab line

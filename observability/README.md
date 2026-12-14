@@ -15,10 +15,11 @@ Run from this folder, in a checkout that stays: the containers read their config
 ```bash
 docker compose up -d
 python check.py --wait 90
+python check.py --privacy              # content must not be stored; stop when it fails
 python claude-code/setup.py            # export on (new sessions only) and the job below
 ```
 
-Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for today. The **Repository** list at the top limits every panel to one repository; **(not labelled)** is what has no repository name, so the choices add up to **All**. The panels count by one of [two rules](#two-rules-for-the-repository). **Cost by source** splits the cost into the main session, each kind of subagent and the requests Claude Code makes by itself. **Sessions by cost** lists every session with its cost, requests and largest context.
+Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for today. The **Repository** list at the top limits every panel to one repository; **(not labelled)** is what has no repository name, so the choices add up to **All**. The panels count by one of [two rules](#two-rules-for-the-repository). **Cost by source** splits the cost into the main session, each kind of subagent and the requests Claude Code makes by itself. **Sessions by cost** lists every session with its cost, requests and largest context. The row **Skills and agents** at the bottom counts, per repository, the skills loaded (by Claude or typed), the agents run and the cost of the requests made while a skill was active.
 
 `python claude-code/setup.py --off` switches the export off and removes the job; the job stays while another `~/.claude` or `~/.claude-*` folder still exports. `docker compose down` stops the stack and keeps the data; `down -v` deletes it. The containers start again with Docker.
 
@@ -60,7 +61,11 @@ All on `127.0.0.1` only, because nothing asks who you are.
 | Events | 365 days |
 | Traces | 14 days |
 
-No prompts, answers or tool arguments: `setup.py` leaves them off, and the collector drops those fields if a sender turns them on. Claude Code always attaches the account's e-mail and ids; the collector deletes them before anything is stored, as it does the repository's owner and address and any folder paths.
+Stored: the names of skills, agents and MCP tools. Not stored: prompts, answers, commands, tool inputs, file paths, diffs, error messages, git branches and commits, and hook definitions.
+
+`setup.py` leaves prompts and answers off. It switches tool details on (`OTEL_LOG_TOOL_DETAILS`), because without them our own skills and agents have no name (`custom_skill`). With them Claude Code also sends the content above to the collector on this computer, and the collector deletes it before anything is stored. `python check.py --privacy` proves it: it sends a made-up event with a marker in each of those fields, reads it back from Loki, and fails when a marker was stored. Run it after every change to `otel-collector.yaml`, and after a Claude Code update look at a new event in Grafana Explore: a field it adds is stored until it is listed.
+
+Claude Code always attaches the account's e-mail and ids; the collector deletes them before anything is stored, as it does the repository's owner and address and any folder paths.
 
 Counting starts when the export is switched on. Earlier use does not appear in the panels above the row **By the repository worked in**. The two panels there, and `usage.py`, read it from the logs that are still there, without a cost.
 
@@ -102,7 +107,7 @@ Every metric and event carries `host`, `lane` and `stage`, so work can be compar
 
 Each also carries `vcs.repository.name`: Claude Code takes it once per session from the `origin` remote of the folder it starts in, so a worktree counts under its repository (Claude Code 2.1.269 or later). A folder without such a remote shows as "(not labelled)". The branch is not sent; the [panels by repository worked in](#two-rules-for-the-repository) take it from the logs.
 
-After pulling a change here, run `python claude-code/setup.py` again (with the same `--lane` and `--stage`), `docker compose up -d --force-recreate collector prometheus grafana`, and start new sessions.
+After pulling a change here, run `docker compose up -d --force-recreate collector prometheus grafana`, `python check.py --wait 90` and `python check.py --privacy`, then `python claude-code/setup.py` again (with the same `--lane` and `--stage`), and start new sessions. The collector comes first: `setup.py` turns on what it has to filter.
 
 ## The numbers
 
@@ -127,5 +132,7 @@ Described here, not built.
 | Products send to | localhost | a gateway inside their environment |
 | Sign-in | none | Entra |
 | Old data | | not moved |
+
+Before anything is sent off a developer's computer, tool details must be off, or the content must be deleted on that computer first, by a local collector: the list under [What is kept](#what-is-kept) must not travel to the gateway.
 
 Open for that step: Tempo is not in the platform design; where Prometheus stores its data; one gateway or two.

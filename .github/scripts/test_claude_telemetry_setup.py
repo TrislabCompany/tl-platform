@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import pathlib
+import re
 import subprocess
 import tempfile
 import unittest
@@ -12,6 +13,11 @@ SPEC = importlib.util.spec_from_file_location("claude_telemetry_setup", PATH)
 setup = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(setup)
 
+STACK = PATH.parents[1]
+CHECK_SPEC = importlib.util.spec_from_file_location("claude_telemetry_check", STACK / "check.py")
+check = importlib.util.module_from_spec(CHECK_SPEC)
+CHECK_SPEC.loader.exec_module(check)
+
 
 class SetupTest(unittest.TestCase):
     def test_on_keeps_other_settings_and_sends_no_content(self):
@@ -19,12 +25,41 @@ class SetupTest(unittest.TestCase):
         self.assertEqual(result["theme"], "dark")
         self.assertEqual(result["env"]["A"], "1")
         self.assertEqual(result["env"]["OTEL_LOG_USER_PROMPTS"], "0")
+        self.assertEqual(result["env"]["OTEL_LOG_ASSISTANT_RESPONSES"], "0")
+        self.assertEqual(result["env"]["OTEL_LOG_TOOL_DETAILS"], "1")
         self.assertEqual(result["env"]["OTEL_RESOURCE_ATTRIBUTES"], "host=linux,lane=finsimple,stage=2")
 
     def test_off_removes_only_what_on_added(self):
         before = {"theme": "dark", "env": {"A": "1"}}
         self.assertEqual(setup.apply(setup.apply(before, "main"), None), before)
         self.assertEqual(setup.apply(setup.apply({}, "main"), None), {})
+
+
+class PrivacyTest(unittest.TestCase):
+    def deleted(self, processor: str) -> set:
+        config = (STACK / "otel-collector.yaml").read_text(encoding="utf-8")
+        block = re.search(rf"^  {processor}:\n((?:    .*\n)+)", config, re.MULTILINE).group(1)
+        return set(re.findall(r"key: ([\w.]+), action: delete", block))
+
+    def test_the_collector_deletes_what_the_check_sends(self):
+        self.assertEqual(self.deleted("attributes/privacy"), set(check.DROPPED))
+        self.assertEqual(self.deleted("resource/privacy"), set(check.DROPPED_FROM_RESOURCE))
+        self.assertFalse(set(check.KEPT) & set(check.DROPPED))
+
+    def test_every_pipeline_filters(self):
+        config = (STACK / "otel-collector.yaml").read_text(encoding="utf-8")
+        pipelines = re.findall(r"processors: \[(.*)\]", config)
+        self.assertEqual(len(pipelines), 3)
+        for processors in pipelines:
+            self.assertIn("resource/privacy, attributes/privacy", processors)
+
+    def test_the_verdict_names_what_leaked_and_what_is_missing(self):
+        stored = {key.replace(".", "_"): f"kept-run-{key}" for key in check.KEPT}
+        self.assertEqual(check.verdict("run", [{"stream": stored}]), [])
+        leaked = dict(stored, bash_command="leak-run-record-bash_command")
+        del leaked["skill_name"]
+        self.assertEqual(check.verdict("run", [{"stream": leaked}]),
+                         ["stored, must be deleted: record bash_command", "missing, must be kept: skill.name"])
 
 
 class ScheduleTest(unittest.TestCase):

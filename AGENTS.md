@@ -82,6 +82,12 @@ These steps work from a clone of this repository alone. This repository's own ru
 | Topic | Rule |
 | --- | --- |
 | Branches | One branch from an up-to-date `main` per change, named for what it does. Work in parallel in `git worktree`s, one per branch; never switch a checkout someone else is using. |
+| Task file | When a `TASK.md` is in your worktree (never committed), it is your scope: it names you, the item, its allowed paths and its commands. Change files only in your own worktree and inside its allowed paths, run its commands, report what it asks. A change outside the allowed paths is a question to the person or lead who started you. |
+| Product docs | In a product repository, `docs/product/` says what the product does for its users. A change that adds, changes or removes a feature, module, role, permission, screen, rule or integration updates its page and the feature list in `docs/product/README.md` in the same pull request; a new module gets its page in the pull request that creates it. |
+| Ending | A builder's work ends when its pull request is open and CI is green: report the item, the pull request and whether Done when holds, then stop. Review fixes are a new task on the same worktree and `TASK.md`. |
+| Messages | Builders working together may message each other for questions and handoffs. A decision or a contract change goes to the person or lead who started you and is written down before code depends on it, never only agreed in a message. |
+| Refusals | When a hook, a permission rule or the permission mode refuses an action, report it; never retry it another way (another tool, a script, a subagent). Change files only with the Edit and Write tools, never with a shell command (`sed -i`, `>`, `tee`). |
+| Merging | A person merges; an agent never does. |
 | Reviews | Before asking for review, check the diff, read-only. This repository has no review agents: apply the rules of this file and `.claude/rules/`. |
 | Docker | Docker Compose runs `observability/docker-compose.yml`; [observability/README.md](observability/README.md) says where it runs from and when to stop it. Worktrees share one Docker, so no second copy is started from a worktree. |
 | Heavy runs | At most two at once on one computer: integration tests, browser test suites, image builds, `docker compose up --build`. Never repeat a run without an edit in between. |

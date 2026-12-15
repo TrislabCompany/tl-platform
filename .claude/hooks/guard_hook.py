@@ -4,19 +4,24 @@ with a message on stderr refuses it.
 
 Refuses: `gh pr merge` (a person merges); an edit inside a main clone (work happens in a worktree); an edit outside
 the Allowed paths of the TASK.md in the worktree; an edit in a worktree whose TASK.md names another teammate than the
-call's agent_type; a Bash command that writes a file (sed -i, >, >>, tee) where an edit would be refused; a heavy run (dotnet test, playwright, docker build,
-docker compose up --build) while the session holds no slot, see `product.py slot`. The slot rule applies only in a
-workspace that has the tl-product-ideas clone next to the repository (c:\tl); a clone elsewhere runs heavy freely.
-A teammate's calls carry the lead's cwd, so a Bash command's folder comes from its leading `cd <folder> &&` (a heavy run
-also from `-C <folder>`), else from cwd. A write outside any worktree with a TASK.md (/dev/null, temp folders) is allowed.
+call's agent_type; a Bash command that writes a file (sed -i, >, >>, tee) where an edit would be refused; a heavy run
+(dotnet test, playwright, docker build, docker compose up --build) while the session holds no slot, see
+`product.py slot`. The slot rule applies only in a workspace that has the tl-product-ideas clone next to the
+repository; a clone elsewhere runs heavy freely.
+A teammate's calls carry the lead's cwd, so a Bash command's folder comes from its leading `cd <folder> &&` (a heavy
+run also from `-C <folder>`), else from cwd. A write outside any worktree with a TASK.md (/dev/null, temp folders) is
+allowed.
 """
+
 import json
 import os
 import re
 import subprocess
 import sys
 
-HEAVY = re.compile(r"\b(dotnet\s+test|playwright\s+test|docker\s+build|docker\s+compose\s+up\b.*--build|npx\s+playwright)")
+HEAVY = re.compile(
+    r"\b(dotnet\s+test|playwright\s+test|docker\s+build|docker\s+compose\s+up\b.*--build|npx\s+playwright)"
+)
 MERGE = re.compile(r"\bgh\s+pr\s+merge\b")
 ARG = r"(\"[^\"]+\"|'[^']+'|[^\s;&|<>]+)"
 CD = re.compile(r"^\s*cd\s+" + ARG + r"\s*&&")
@@ -123,9 +128,11 @@ def decide(call, slots_held=None):
         where = _abs(m.group(1), cwd) if m else cwd
         folder = os.path.basename(_top(where)) or "<worktree folder>"
         if HEAVY.search(cmd) and slots_held is not None and folder not in slots_held:
-            return (f"Heavy run: at most two run at once. Take a slot first: in the tl-product-ideas clone next to this "
-                    f"repository, run `python scripts/product.py slot take {folder}`, and `slot release {folder}` when "
-                    f"the run is done.")
+            return (
+                f"Heavy run: at most two run at once. Take a slot first: in the tl-product-ideas clone next to this "
+                f"repository, run `python scripts/product.py slot take {folder}`, and `slot release {folder}` when "
+                f"the run is done."
+            )
         for path in write_targets(cmd, cwd):
             msg = task_refusal(path, call.get("agent_type"))
             if msg:

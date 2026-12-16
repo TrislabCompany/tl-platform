@@ -2,12 +2,13 @@
 docs/v2/hooks-template.md into a repository's .claude/settings.json. Reads the tool call as JSON on stdin; exit 2
 with a message on stderr refuses it.
 
-Refuses: `gh pr merge` (a person merges); an edit inside a main clone (work happens in a worktree); an edit outside
-the Allowed paths of the TASK.md in the worktree; an edit in a worktree whose TASK.md names another teammate than the
-call's agent_type; a Bash command that writes a file (sed -i, >, >>, tee) where an edit would be refused; a heavy run
-(dotnet test, playwright, docker build, docker compose up --build) while the session holds no slot, see
-`product.py slot`. The slot rule applies only in a workspace that has the tl-product-ideas clone next to the
-repository; a clone elsewhere runs heavy freely.
+Refuses: `gh pr merge` (a person merges); a forced `git push` or `git worktree remove`, wherever the flag stands; an
+edit inside a main clone (work happens in a worktree); an edit outside the Allowed paths of the TASK.md in the
+worktree; an edit in a worktree whose TASK.md names another teammate than the call's agent_type; a Bash command that
+writes a file (sed -i, >, >>, tee) where an edit would be refused; a heavy run (dotnet test, playwright, docker build,
+docker compose up --build) while the session holds no slot, see `product.py slot`. The slot rule applies only in a
+workspace that has the tl-product-ideas clone next to the repository; a clone elsewhere runs heavy freely.
+A call that the hook cannot check, because it fails itself, is refused too.
 A teammate's calls carry the lead's cwd, so a Bash command's folder comes from its leading `cd <folder> &&` (a heavy
 run also from `-C <folder>`), else from cwd. A write outside any worktree with a TASK.md (/dev/null, temp folders) is
 allowed.
@@ -30,6 +31,27 @@ REDIRECT = re.compile(r"(?<![=>-])\d?>{1,2}(?!&)\s*" + ARG)
 TEE = re.compile(r"\btee\s+(?:-\w+\s+)*" + ARG)
 SED = re.compile(r"\bsed\b([^;&|]*)")
 QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'")
+SHELL_C = re.compile(r"\b(?:(?:ba|z)?sh\s+-\w*c|eval)\s+(\"[^\"]*\"|'[^']*')")
+GIT = r"\bgit(?:\.exe)?(?:\s+-[Cc]\s+\S+|\s+--?[\w-]+(?:=\S+)?)*\s+"
+PUSH = re.compile(GIT + r"push\b([^;&|\n]*)")
+FORCE_PUSH = re.compile(r"--force|-[nqdvu46]*f|\+.")  # also --force-with-lease, and +<branch>, which forces one branch
+REMOVE = re.compile(GIT + r"worktree\s+remove\b([^;&|\n]*)")
+FORCE_REMOVE = re.compile(r"--force|-f")
+
+
+def forced(cmd):
+    """A refusal when cmd forces a git push or a worktree removal, else None. Quoted text with a space in it is data (a
+    commit message), except the command given to `bash -c` or `eval`; other quotes are only taken off."""
+    for m in SHELL_C.finditer(cmd):
+        msg = forced(m.group(1)[1:-1])
+        if msg:
+            return msg
+    plain = QUOTED.sub(lambda m: '""' if re.search(r"\s", m.group(0)) else m.group(0)[1:-1], cmd.replace("\\\n", " "))
+    if any(FORCE_PUSH.match(a) for m in PUSH.finditer(plain) for a in m.group(1).split()):
+        return "An agent never forces a push: merge origin/main into your branch and push normally, or report it."
+    if any(FORCE_REMOVE.match(a) for m in REMOVE.finditer(plain) for a in m.group(1).split()):
+        return "An agent never forces a worktree removal: it can delete uncommitted work. Report it."
+    return None
 
 
 def _abs(folder, base):
@@ -99,6 +121,13 @@ def teammate(task_file):
     return None
 
 
+def inside(path, top, allowed):
+    """Whether path is the allowed file or folder (relative to top) or lies below it: src/Foo is not src/FooBar."""
+    rel = os.path.relpath(path, top).replace("\\", "/")
+    a = os.path.normpath(allowed.strip("/") or ".").replace("\\", "/")
+    return a == "." or rel == a or rel.startswith(a + "/")
+
+
 def task_refusal(path, agent):
     """A refusal when path lies in a worktree with a TASK.md that it breaks (another teammate's, or outside the
     Allowed paths), else None."""
@@ -112,7 +141,7 @@ def task_refusal(path, agent):
     if mate and agent and mate != agent:
         return f"{top} belongs to teammate {mate}, not {agent}: work only in your own worktree."
     allowed = allowed_paths(task)
-    if allowed and not any(os.path.relpath(path, top).replace("\\", "/").startswith(a.strip("/")) for a in allowed):
+    if allowed and not any(inside(path, top, a) for a in allowed):
         return f"{path} is outside the Allowed paths of TASK.md ({', '.join(allowed)}): ask the person who started you."
     return None
 
@@ -124,6 +153,9 @@ def decide(call, slots_held=None):
         cmd = inp.get("command", "")
         if MERGE.search(cmd):
             return "A person merges; an agent never runs gh pr merge."
+        msg = forced(cmd)
+        if msg:
+            return msg
         m = CD.match(cmd) or DASH_C.search(cmd)
         where = _abs(m.group(1), cwd) if m else cwd
         folder = os.path.basename(_top(where)) or "<worktree folder>"
@@ -161,9 +193,12 @@ def slots_held(ws):
 
 
 def main():
-    call = json.load(sys.stdin)
-    top = _top(call.get("cwd") or os.getcwd())
-    msg = decide(call, slots_held(os.path.dirname(top)) if top else None)
+    try:
+        call = json.load(sys.stdin)
+        top = _top(call.get("cwd") or os.getcwd())
+        msg = decide(call, slots_held(os.path.dirname(top)) if top else None)
+    except Exception as e:  # any other exit code than 2 lets the call through
+        msg = f"The guard hook failed, so this call is not checked and is refused ({type(e).__name__}: {e}). Report it."
     if msg:
         print(msg, file=sys.stderr)
         return 2

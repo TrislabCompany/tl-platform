@@ -23,6 +23,8 @@ Dashboard: <http://127.0.0.1:13000>. It opens on **Claude Code usage**, for toda
 
 `python claude-code/setup.py --off` switches the export off and removes the job; the job stays while another `~/.claude` or `~/.claude-*` folder still exports. `docker compose down` stops the stack and keeps the data; `down -v` deletes it. The containers start again with Docker.
 
+**Portainer** starts with the stack: a web view of the local Docker containers, at <https://127.0.0.1:19443> (self-signed certificate, so the browser warns once). On first run, create the admin user within 5 minutes; Portainer then closes its setup page for safety, and `docker compose restart portainer` reopens it. A setup token may be printed in `docker compose logs portainer`. Portainer mounts the Docker socket read-write, because it must start, stop and inspect containers: that is root-equivalent access to the host's Docker. It is a local developer tool, on `127.0.0.1` only, and its admin password is the only protection, so choose a strong one. Its data is in the `portainer` volume.
+
 ## Two rules for the repository
 
 | Panels | A request counts under | Source |
@@ -52,6 +54,7 @@ All on `127.0.0.1` only, because nothing asks who you are.
 | 13000 | Grafana |
 | 19090, 13100, 13200 | Prometheus, Loki, Tempo |
 | 13133 | Collector health |
+| 19443 | Portainer (HTTPS) |
 
 ## What is kept
 

@@ -50,6 +50,7 @@ services:
     restart: unless-stopped
 
   grafana:
+  portainer:
     image: grafana/grafana:13.4.0@sha256:0dcf4655bb133fe9f477dadc16c89b28d3da234b4598221ea693c391ac0d68b2
     environment:
       GF_AUTH_ANONYMOUS_ENABLED: "true"
@@ -68,8 +69,21 @@ services:
     depends_on: [prometheus, loki, tempo]
     restart: unless-stopped
 
+  portainer:
+    # A web view of the local Docker containers. It needs the Docker socket read-write
+    # to start, stop and inspect containers: root-equivalent access to the host's Docker.
+    # The port is on 127.0.0.1 only, and this is a local developer tool.
+    image: portainer/portainer-ce:2.45.6@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f # the lts tag at pin time
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - portainer:/data
+    ports:
+      - "127.0.0.1:19443:9443" # HTTPS, self-signed certificate
+    restart: unless-stopped
+
 volumes:
   prometheus:
   loki:
   tempo:
   grafana:
+  portainer:

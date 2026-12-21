@@ -16,6 +16,7 @@ Run from this folder, in a checkout that stays: the containers read their config
 docker compose up -d
 python check.py --wait 90
 python check.py --privacy              # content must not be stored; stop when it fails
+python check.py --compose              # the compose file parses; run it after every change to docker-compose.yml
 python claude-code/setup.py            # export on (new sessions only) and the job below
 ```
 

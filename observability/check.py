@@ -3,21 +3,27 @@
 
     python observability/check.py [--wait <seconds>]
     python observability/check.py --privacy
+    python observability/check.py --compose
 
 --privacy sends the collector one made-up event with a marker in every field it must delete, reads the
 event back from Loki and fails when a marker was stored or a name that must stay is missing. The event
 stays in Loki under the service "privacy-canary", which no dashboard reads.
+
+--compose parses docker-compose.yml with `docker compose config -q`, so a broken file (a duplicate key, an
+undefined volume) fails here and not at the next `docker compose up`.
 
 Standard library only. Exit code 1 when a part does not answer in time or the privacy check fails.
 """
 
 import argparse
 import json
+import subprocess
 import sys
 import time
 import urllib.parse
 import urllib.request
 import uuid
+from pathlib import Path
 
 PARTS = {
     "collector": "http://127.0.0.1:13133/",
@@ -107,11 +113,29 @@ def answers(url: str) -> bool:
         return False
 
 
+def compose() -> int:
+    """Parse docker-compose.yml the way `docker compose up` does."""
+    folder = Path(__file__).resolve().parent
+    try:
+        run = subprocess.run(["docker", "compose", "config", "-q"], cwd=folder, capture_output=True, text=True)
+    except OSError as error:
+        print(f"  FAIL  compose file: docker did not start ({error})")
+        return 1
+    if run.returncode:
+        print(f"  FAIL  compose file: {run.stderr.strip()}")
+        return 1
+    print("  ok    compose file parses")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Check the local telemetry stack.")
     parser.add_argument("--wait", type=int, default=0)
     parser.add_argument("--privacy", action="store_true")
+    parser.add_argument("--compose", action="store_true")
     args = parser.parse_args()
+    if args.compose:
+        return compose()
     if args.privacy:
         return privacy()
     deadline = time.monotonic() + args.wait

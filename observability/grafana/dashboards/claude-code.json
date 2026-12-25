@@ -1715,6 +1715,380 @@
           }
         }
       ]
+    },
+    {
+      "id": 24,
+      "type": "row",
+      "title": "MCP, plugins and skills",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 72,
+        "w": 24,
+        "h": 1
+      },
+      "panels": []
+    },
+    {
+      "id": 25,
+      "type": "table",
+      "title": "Tool calls by kind",
+      "description": "Share of all tool calls in the period: built-in tools, MCP tools and the Skill tool. A skill typed as a command is not a tool call.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 73,
+        "w": 6,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "100 * sum by (kind) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"tool_result\" | label_format kind=`{{ if eq .tool_name \"Skill\" }}Skill{{ else if eq .tool_name \"mcp_tool\" }}MCP{{ else }}built-in{{ end }}` [$__range])) / on() group_left() sum(count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"tool_result\" | label_format kind=`{{ if eq .tool_name \"Skill\" }}Skill{{ else if eq .tool_name \"mcp_tool\" }}MCP{{ else }}built-in{{ end }}` [$__range]))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Share",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "kind": "Kind",
+              "Value #A": "Share"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 26,
+      "type": "table",
+      "title": "MCP servers",
+      "description": "Each server's share of the MCP tool calls in the period. A plugin's server is named plugin_<plugin>_<server>. Calls stored before the server name was kept read (not recorded).",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 6,
+        "y": 73,
+        "w": 8,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "100 * sum by (server) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"tool_result\" | tool_name=\"mcp_tool\" | label_format server=`{{ if .mcp_server_name }}{{ .mcp_server_name }}{{ else }}(not recorded){{ end }}` [$__range])) / on() group_left() sum(count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"tool_result\" | tool_name=\"mcp_tool\" | label_format server=`{{ if .mcp_server_name }}{{ .mcp_server_name }}{{ else }}(not recorded){{ end }}` [$__range]))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Share",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "server": "Server",
+              "Value #A": "Share"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 27,
+      "type": "table",
+      "title": "MCP tools",
+      "description": "Each tool's share of the MCP tool calls in the period.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 73,
+        "w": 10,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "100 * sum by (server, mcp_tool_name) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"tool_result\" | tool_name=\"mcp_tool\" | label_format server=`{{ if .mcp_server_name }}{{ .mcp_server_name }}{{ else }}(not recorded){{ end }}` [$__range])) / on() group_left() sum(count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"tool_result\" | tool_name=\"mcp_tool\" | label_format server=`{{ if .mcp_server_name }}{{ .mcp_server_name }}{{ else }}(not recorded){{ end }}` [$__range]))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Share",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "server": "Server",
+              "mcp_tool_name": "Tool",
+              "Value #A": "Share"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 28,
+      "type": "table",
+      "title": "Skills",
+      "description": "Each skill's share of the skill loads in the period, typed commands included.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 82,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "100 * sum by (skill_name) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"skill_activated\" [$__range])) / on() group_left() sum(count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=\"skill_activated\" [$__range]))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Share",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "skill_name": "Skill",
+              "Value #A": "Share"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 29,
+      "type": "table",
+      "title": "Plugins",
+      "description": "Each plugin's share of all skill loads and MCP tool calls; (no plugin) is the rest. The plugin is read from the plugin: prefix of a skill's name and the plugin_<plugin>_ prefix of an MCP server's name. plugin_loaded is not used: it counts what is installed, not what is used.",
+      "datasource": {
+        "type": "loki",
+        "uid": "loki"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 82,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "loki",
+            "uid": "loki"
+          },
+          "expr": "100 * sum by (plugin) (count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=~\"skill_activated|tool_result\" | (event_name=\"skill_activated\" or tool_name=\"mcp_tool\") | label_format plugin=`{{ if eq .event_name \"skill_activated\" }}{{ if contains \":\" .skill_name }}{{ regexReplaceAll \":.*\" .skill_name \"\" }}{{ else }}(no plugin){{ end }}{{ else if hasPrefix \"plugin_\" .mcp_server_name }}{{ regexReplaceAll \"^plugin_([^_]+)_.*\" .mcp_server_name \"$1\" }}{{ else }}(no plugin){{ end }}` [$__range])) / on() group_left() sum(count_over_time({service_name=\"claude-code\"} | vcs_repository_name=~\"${repository:raw}\" | event_name=~\"skill_activated|tool_result\" | (event_name=\"skill_activated\" or tool_name=\"mcp_tool\") | label_format plugin=`{{ if eq .event_name \"skill_activated\" }}{{ if contains \":\" .skill_name }}{{ regexReplaceAll \":.*\" .skill_name \"\" }}{{ else }}(no plugin){{ end }}{{ else if hasPrefix \"plugin_\" .mcp_server_name }}{{ regexReplaceAll \"^plugin_([^_]+)_.*\" .mcp_server_name \"$1\" }}{{ else }}(no plugin){{ end }}` [$__range]))",
+          "queryType": "instant",
+          "instant": true
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Share"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "decimals",
+                "value": 1
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Share",
+            "desc": true
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "plugin": "Plugin",
+              "Value #A": "Share"
+            }
+          }
+        }
+      ]
     }
   ]
 }

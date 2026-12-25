@@ -4,7 +4,11 @@ the local telemetry stack.
 
     python observability/claude-code/usage.py [--days <n>] [--config <dir>]... [--db <file>]
                                               [--no-gh] [--no-stack]
+    python observability/claude-code/usage.py --shares [--days <n>] [--config <dir>]...
     python observability/claude-code/usage.py --publish
+
+--shares prints only the percentage tables of the dashboard's row "MCP, plugins and skills", read from the
+logs: tool calls by kind, MCP servers, MCP tools, skills and plugins. It reads and writes no database.
 
 --publish prints no summary: it sends the stack's Prometheus the requests, tokens and reported cost per
 day, repository worked in and branch, where they differ from what it holds, and writes how it went to
@@ -625,6 +629,77 @@ def insights(folders: list[pathlib.Path], days: list[str], corrections: int = 0)
     return out
 
 
+# Shares of MCP servers and tools, skills and plugins -------------------------------------------------
+
+TYPED = re.compile(r"<command-name>/?([^<\s]+)</command-name>")
+SKILL_TEXT = "Base directory for this skill:"  # how the text a skill loads starts
+
+
+def uses(folders: list[pathlib.Path], days: list[str]) -> tuple[dict, dict]:
+    """The tool calls ({id: (name, skill)}) and the skills typed as a command ({id: skill}) of the days.
+    Keyed by id, because a resumed session repeats earlier lines in another file."""
+    calls: dict[str, tuple] = {}
+    typed: dict[str, str] = {}
+    for folder in folders:
+        for path in sorted((folder / "projects").rglob("*.jsonl")):
+            commands: dict[str, str] = {}  # line id -> the command it typed, a skill or not
+            for r in readable(path):
+                ts = r.get("timestamp")
+                if not ts or local_day(ts) not in days:
+                    continue
+                content = (r.get("message") or {}).get("content")
+                if r["type"] == "user" and isinstance(content, str):
+                    found = TYPED.search(content)
+                    if found:
+                        commands[r.get("uuid")] = found.group(1)
+                    continue
+                for b in content if isinstance(content, list) else []:
+                    if not isinstance(b, dict):
+                        continue
+                    if b.get("type") == "tool_use":
+                        calls[b.get("id")] = (b.get("name", ""), str((b.get("input") or {}).get("skill", "")))
+                    elif b.get("type") == "text" and r.get("parentUuid") in commands \
+                            and str(b.get("text", "")).startswith(SKILL_TEXT):
+                        typed[r["parentUuid"]] = commands[r["parentUuid"]]
+    return calls, typed
+
+
+def table(title: str, names: list[str]) -> list[str]:
+    """Each name's share of the list."""
+    if not names:
+        return ["", f"{title}: none"]
+    counts: dict[str, int] = {}
+    for name in names:
+        counts[name] = counts.get(name, 0) + 1
+    return ["", f"{title} ({len(names)}):"] + [
+        f"  {n / len(names):>6.1%} {n:>6}  {name}" for name, n in sorted(counts.items(), key=lambda i: (-i[1], i[0]))]
+
+
+def shares(folders: list[pathlib.Path], days: list[str]) -> list[str]:
+    calls, typed = uses(folders, days)
+    kinds, servers, tools, plugins = [], [], [], []
+    skills = list(typed.values())
+    for name, skill in calls.values():
+        if name.startswith("mcp__"):
+            kinds.append("MCP")
+            _, server, tool = (name.split("__", 2) + [""])[:3]
+            servers.append(server)
+            tools.append(f"{server} / {tool}")
+        elif name == "Skill":
+            kinds.append("Skill")
+            if skill:
+                skills.append(skill.lstrip("/"))
+        else:
+            kinds.append("built-in")
+    for skill in skills:
+        plugins.append(skill.split(":", 1)[0] if ":" in skill else "(no plugin)")
+    for server in servers:
+        found = re.match(r"plugin_([^_]+)_", server)
+        plugins.append(found.group(1) if found else "(no plugin)")
+    return (table("Tool calls by kind", kinds) + table("MCP servers", servers) + table("MCP tools", tools)
+            + table("Skills", skills) + table("Plugins, of all skill loads and MCP calls", plugins))
+
+
 def short(n: float) -> str:
     for limit, unit in ((1e9, "G"), (1e6, "M"), (1e3, "k")):
         if n >= limit:
@@ -701,7 +776,11 @@ def main(argv: list[str] | None = None) -> int:
                         help="also list the N (default 5) sessions with the most corrections and a ready prompt; "
                              "nothing is sent to a model")
     parser.add_argument("--no-insights", action="store_true", help="skip repeated reads, failures and long outputs")
+    parser.add_argument("--shares", action="store_true",
+                        help="print only the shares of MCP servers and tools, skills and plugins; no database")
     args = parser.parse_args(argv)
+    if args.shares and args.publish:
+        parser.error("--shares and --publish do not go together")
     if hasattr(sys.stdout, "reconfigure"):  # a Windows console cannot print every file name
         sys.stdout.reconfigure(errors="replace")
     if args.publish and (args.config or args.db != parser.get_default("db")):
@@ -714,11 +793,15 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.publish:
         return scheduled(args, folders)
+    today = dt.date.today()
+    days = [(today - dt.timedelta(days=n)).isoformat() for n in range(max(args.days, 1) - 1, -1, -1)]
+    if args.shares:
+        print("\n".join([f"Shares from the logs of {len(folders)} config folders, {days[0]} to {days[-1]}"]
+                        + shares(folders, days)))
+        return 0
     db = open_db(args.db)
     started = time.monotonic()
     read, failed = ingest(db, folders)
-    today = dt.date.today()
-    days = [(today - dt.timedelta(days=n)).isoformat() for n in range(max(args.days, 1) - 1, -1, -1)]
     note = "" if args.no_gh else merged_pull_requests(db, days[0])
     out = [f"Read {read} log files in {len(folders)} config folders ({time.monotonic() - started:.0f} s); "
            f"totals in {args.db}"]

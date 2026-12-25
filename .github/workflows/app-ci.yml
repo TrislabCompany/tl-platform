@@ -389,7 +389,7 @@ jobs:
       - if: steps.change.outputs.kind != 'docs' && steps.runtimes.outputs.node == 'true'
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
 
       # pnpm comes from Corepack at the version in packageManager of the
@@ -400,6 +400,8 @@ jobs:
           PNPM_DIRS: ${{ steps.runtimes.outputs.pnpm_dirs }}
           COREPACK_ENABLE_DOWNLOAD_PROMPT: 0
         run: |
+          # Node 25 and later ship without Corepack.
+          npm install --global corepack@0.37.0
           corepack enable
           for d in $PNPM_DIRS; do
             pm=$(jq -r '.packageManager // empty' "$d/package.json")

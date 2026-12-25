@@ -1,0 +1,151 @@
+name: Merge Gate
+
+# Reusable. The required check `merge-gate / merge-gate`: nothing merges by itself
+# while the kill switch is off or main is red (docs/v3/quality-gates.md section 6 in
+# tl-product-ideas). A repository's merge-gate.yml calls it:
+#
+#   on:
+#     pull_request:
+#     merge_group:
+#   permissions: {}
+#   jobs:
+#     merge-gate:
+#       permissions:
+#         actions: read
+#         contents: read
+#         pull-requests: read
+#       uses: TrislabCompany/tl-platform/.github/workflows/merge-gate.yml@<sha> # app-workflows/vX.Y.Z
+#       with:
+#         main-workflows: ci.yml acceptance.yml
+#
+# It decides in the merge queue, right before the merge. On the pull request it
+# always passes and only says what the queue would do now: an answer given there
+# would be out of date by the time of the merge, and a red one would also keep out a
+# person, who may merge at any time.
+#
+# In the queue it passes when a person put the pull request there. Otherwise:
+#   - FACTORY_AUTO_MERGE must be `on`. Capitals and spaces do not matter; any other
+#     value, or none, is off;
+#   - the last finished run on main of each of main-workflows must be green. When it
+#     is red but a newer one is running, the check waits for that one. The label
+#     `fix-main` lets the repair of main through.
+
+on:
+  workflow_call:
+    inputs:
+      main-workflows:
+        description: The workflow files whose last run on main must be green, separated by spaces
+        type: string
+        required: false
+        default: ci.yml
+      wait-minutes:
+        description: How long to wait for a newer run on main. Keep it under the queue's own time limit
+        type: number
+        required: false
+        default: 20
+
+permissions: {}
+
+jobs:
+  merge-gate:
+    name: merge-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the kill switch and main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          BASE_REF: ${{ github.event.merge_group.base_ref || github.event.pull_request.base.ref }}
+          SWITCH: ${{ vars.FACTORY_AUTO_MERGE }}
+          WORKFLOWS: ${{ inputs.main-workflows }}
+          WAIT_MINUTES: ${{ inputs.wait-minutes }}
+        run: |
+          set -euo pipefail
+          base=${BASE_REF#refs/heads/}
+          case "$EVENT" in
+            merge_group) queue=true ;;
+            pull_request) queue=false ;;
+            *) echo "::error::Call this workflow on pull_request and merge_group only"; exit 1 ;;
+          esac
+
+          fix=false
+          if [ "$queue" = true ]; then
+            if [[ ! $QUEUE_REF =~ /pr-([0-9]+)-[0-9a-f]+$ ]]; then
+              echo "::error::No pull request number in the queue's branch $QUEUE_REF"
+              exit 1
+            fi
+            number=${BASH_REMATCH[1]}
+            # shellcheck disable=SC2016 # GraphQL variables
+            pull=$(gh api graphql -f owner="${REPO%/*}" -f name="${REPO#*/}" -F number="$number" -f query='
+              query($owner: String!, $name: String!, $number: Int!) {
+                repository(owner: $owner, name: $name) { pullRequest(number: $number) {
+                  mergeQueueEntry { enqueuer { __typename login } }
+                  labels(first: 100) { nodes { name } } } } }' --jq .data.repository.pullRequest)
+            by=$(jq -r '.mergeQueueEntry.enqueuer.login // empty' <<< "$pull")
+            type=$(jq -r '.mergeQueueEntry.enqueuer.__typename // empty' <<< "$pull")
+            echo "#$number was put in the queue by ${by:-an unknown account} (${type:-no type})"
+            # GitHub names an app `trislab-factory` in one place and `trislab-factory[bot]` in
+            # another, where it even has the type User. So both have to say that it is a person.
+            if [ "$type" = User ] && [[ $by != *"[bot]" ]]; then
+              echo "::notice::A person put this pull request in the queue, so the kill switch and main do not stop it"
+              exit 0
+            fi
+            fix=$(jq -r '[.labels.nodes[].name] | any(. == "fix-main")' <<< "$pull")
+          fi
+
+          problems=()
+          switch=$(tr -d '[:space:]' <<< "$SWITCH" | tr '[:upper:]' '[:lower:]')
+          if [ "$switch" != on ]; then
+            problems+=("FACTORY_AUTO_MERGE is '${SWITCH:-not set}', so only a person merges")
+          fi
+
+          end=$((SECONDS + WAIT_MINUTES * 60))
+          for workflow in $WORKFLOWS; do
+            while true; do
+              runs=$(gh api "repos/$REPO/actions/workflows/$workflow/runs?branch=$base&per_page=50" \
+                --jq '[.workflow_runs[] | select(.event == "push" or .event == "schedule" or .event == "workflow_dispatch")
+                       | {status, conclusion, run_number, html_url}]')
+              # A cancelled run says nothing about main.
+              last=$(jq -c '[.[] | select(.status == "completed" and .conclusion != "cancelled")][0] // {}' <<< "$runs")
+              result=$(jq -r '.conclusion // "none"' <<< "$last")
+              newer=$(jq -r --argjson last "$last" '[.[] | select(.status != "completed" and .run_number > ($last.run_number // 0))] | length' <<< "$runs")
+              case "$result" in
+                success | neutral | skipped) echo "$workflow on $base: green"; break ;;
+                none) echo "::notice::$workflow has not finished a run on $base yet"; break ;;
+              esac
+              if [ "$fix" = true ]; then
+                echo "::notice::$workflow on $base is red, and this pull request is labelled fix-main"
+                break
+              fi
+              if [ "$queue" = true ] && [ "${#problems[@]}" = 0 ] && [ "$newer" -gt 0 ] && [ "$SECONDS" -lt "$end" ]; then
+                echo "$workflow on $base: $result, and a newer run is going; waiting for it"
+                sleep 20
+                continue
+              fi
+              problems+=("$workflow on $base is red ($result): $(jq -r .html_url <<< "$last")")
+              break
+            done
+          done
+
+          if [ "${#problems[@]}" = 0 ]; then
+            echo "Nothing stops a merge by itself"
+            exit 0
+          fi
+          if [ "$queue" = false ]; then
+            for p in "${problems[@]}"; do
+              echo "::notice::The merge queue would refuse this pull request now, unless a person puts it there: $p"
+            done
+            exit 0
+          fi
+          for p in "${problems[@]}"; do echo "::error::Not merged: $p"; done
+          exit 1

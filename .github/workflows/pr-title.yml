@@ -1,0 +1,57 @@
+name: PR Title
+
+# Reusable. The required check `pr-title / pr-title`: the pull request's title follows
+# Conventional Commits, because it becomes the squash commit that release-please reads
+# for the next version and the changelog (docs/v3/way-of-working.md in
+# tl-product-ideas). A repository's pr-title.yml calls it:
+#
+#   on:
+#     pull_request:
+#       types: [opened, edited, synchronize, reopened]
+#     merge_group:
+#   permissions: {}
+#   jobs:
+#     pr-title:
+#       permissions:
+#         pull-requests: read
+#       uses: TrislabCompany/tl-platform/.github/workflows/pr-title.yml@<sha> # app-workflows/vX.Y.Z
+#
+# Examples: `feat(1.2.3): export a quote`, `fix!: drop the old price field`.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  pr-title:
+    name: pr-title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Check the title
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+        run: |
+          set -euo pipefail
+          if [[ $QUEUE_REF =~ /pr-([0-9]+)-[0-9a-f]+$ ]]; then PR=${BASH_REMATCH[1]}; fi
+          if [ -z "$PR" ]; then
+            echo "::error::This run belongs to no pull request. Call the workflow on pull_request and merge_group only"
+            exit 1
+          fi
+          # Read now and not from the event, so that running the check again sees a corrected title.
+          title=$(gh api "repos/$REPO/pulls/$PR" --jq .title)
+          pattern='^(feat|fix|perf|refactor|docs|test|build|ci|chore|revert)(\([a-z0-9][a-z0-9._-]*\))?!?: [^[:space:]].*$'
+          printf 'Title: %s\n' "$title"
+          if [[ ! $title =~ $pattern ]]; then
+            echo "::error::The title does not follow Conventional Commits. Write it as '<type>(<step>): <what changes>', for example 'feat(1.2.3): export a quote'; add ! before the colon when a contract breaks. Types: feat, fix, perf, refactor, docs, test, build, ci, chore, revert"
+            exit 1
+          fi

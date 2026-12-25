@@ -59,7 +59,9 @@ jobs:
         run: bash .github/scripts/install-tool.sh actionlint "$ACTIONLINT_VERSION"
 
       - name: Lint the workflows
-        run: actionlint -no-color
+        # actionlint 1.7.12 does not know the two job.workflow_* properties yet, with which a reusable workflow fetches
+        # its own scripts.
+        run: actionlint -no-color -ignore 'property "workflow_(repository|sha)" is not defined'
 
       - name: Action pins
         run: python3 .github/scripts/check-pins.py

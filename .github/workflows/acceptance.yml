@@ -1,0 +1,122 @@
+name: Acceptance
+
+# Reusable. The required check `acceptance / acceptance`: runs the acceptance tests of
+# tests/acceptance/ that apply (docs/v3/quality-gates.md section 5 in
+# tl-product-ideas). A repository's acceptance.yml calls it:
+#
+#   on:
+#     pull_request:
+#       types: [opened, edited, synchronize, reopened]
+#     merge_group:
+#     push:
+#       branches: [main]
+#     schedule:
+#       - cron: "43 3 * * *"
+#   permissions: {}
+#   jobs:
+#     acceptance:
+#       permissions:
+#         contents: read
+#         packages: read
+#         pull-requests: read
+#       uses: TrislabCompany/tl-platform/.github/workflows/acceptance.yml@<sha> # app-workflows/vX.Y.Z
+#
+# Which tests run, chosen by .github/scripts/acceptance.py from the line
+# `Step: 1.2.3 final` and docs/plan/:
+#   - on main: those of every done step, so a test whose code does not exist yet never
+#     turns main red;
+#   - on a pull request and in the merge queue: those of its own step, and of the done
+#     steps whose paths it touches. Its own step blocks only on the pull request that
+#     says `final`; before that its result is only shown. A final pull request is red
+#     when its step lists `acceptance` and no test is tagged with it;
+#   - a change of the tests themselves runs those of every done step, and proves that
+#     the pending ones build.
+#
+# The tests run the pull request's code, so no secret is passed in: only the run's own
+# token, which can read and nothing else. The evidence (results, screenshots) is kept
+# with the run.
+
+on:
+  workflow_call:
+    inputs:
+      timeout-minutes:
+        description: How long the tests may take
+        type: number
+        required: false
+        default: 30
+
+permissions: {}
+
+jobs:
+  acceptance:
+    name: acceptance
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+      packages: read
+      pull-requests: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The script of this workflow's own version, not one of the caller.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Choose the tests
+        id: choose
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
+          PR: ${{ github.event.pull_request.number }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          BASE: ${{ github.event.merge_group.base_ref || github.event.pull_request.base.ref || github.ref_name }}
+        run: |
+          mv .platform "$RUNNER_TEMP/platform"
+          python3 "$RUNNER_TEMP/platform/.github/scripts/acceptance.py" choose "$RUNNER_TEMP/plan.json"
+
+      - if: steps.choose.outputs.dotnet == 'true'
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          global-json-file: global.json
+
+      - if: steps.choose.outputs.browsers != ''
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+
+      - if: steps.choose.outputs.browsers != ''
+        name: Install Playwright
+        env:
+          FOLDERS: ${{ steps.choose.outputs.browsers }}
+        run: |
+          set -euo pipefail
+          for folder in $FOLDERS; do
+            (cd "$folder" && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium)
+          done
+
+      - name: Run the tests
+        env:
+          PACKAGES_TOKEN: ${{ github.token }}
+        run: python3 "$RUNNER_TEMP/platform/.github/scripts/acceptance.py" run "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/evidence"
+
+      - name: Keep the evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: acceptance-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: ignore
+          retention-days: 30

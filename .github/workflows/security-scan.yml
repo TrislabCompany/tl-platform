@@ -1,0 +1,131 @@
+name: Security Scan
+
+# Reusable. The required check `security-scan / security-scan`: secrets, dependencies and
+# static analysis (docs/v3/quality-gates.md section 2 in tl-product-ideas). A public
+# repository's security-scan.yml calls it:
+#
+#   on:
+#     pull_request:
+#     merge_group:
+#     push:
+#       branches: [main]
+#   permissions: {}
+#   jobs:
+#     security-scan:
+#       permissions:
+#         contents: read
+#       uses: TrislabCompany/tl-platform/.github/workflows/security-scan.yml@<sha> # app-workflows/vX.Y.Z
+#
+# It fails on:
+#   - a secret in a commit of the pull request, or anywhere in the history on main
+#     (gitleaks). A false alarm is accepted by its fingerprint in .gitleaksignore; a
+#     `gitleaks:allow` comment in the code does not count;
+#   - a dependency added with a known vulnerability of high severity or more;
+#   - a CodeQL finding of security severity 7.0 or more, in the languages found here. One
+#     is accepted, with a reason and a date, in .security-accepted
+#     (.github/scripts/security_findings.py).
+# .gitleaks.toml, .gitleaksignore and .security-accepted are gate files: a person approves
+# a change to them.
+#
+# In the merge queue it passes: every pull request there was scanned already. Advisories
+# that come later are found by the daily dependency-audit.yml. The ZAP scan of a running
+# host stays in tl-framework, the only repository with a test host.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  security-scan:
+    name: security-scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - if: github.event_name == 'merge_group'
+        run: echo "Scanned on the pull request already"
+
+      - if: github.event_name != 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # The script of this workflow's own version, not one of the caller.
+      - if: github.event_name != 'merge_group'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .platform
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
+      - name: Look for secrets
+        if: github.event_name != 'merge_group'
+        env:
+          VERSION: 8.30.1
+          SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          mv .platform "$RUNNER_TEMP/platform"
+          mkdir "$RUNNER_TEMP/gitleaks"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/gitleaks/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v$VERSION/gitleaks_${VERSION}_linux_x64.tar.gz"
+          echo "$SHA256  $RUNNER_TEMP/gitleaks/gitleaks.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/gitleaks/gitleaks.tar.gz" -C "$RUNNER_TEMP/gitleaks" gitleaks
+          # Without a range gitleaks reads every branch, and a secret in an open pull request would turn main red.
+          range=HEAD
+          if [ -n "$BASE" ]; then range="$BASE..$HEAD"; fi
+          if ! "$RUNNER_TEMP/gitleaks/gitleaks" git . --log-opts "$range" --redact --no-banner --ignore-gitleaks-allow --verbose; then
+            echo "::error::A commit holds a secret. Replace the secret where it is used first: it counts as leaked. Then remove it from the branch's history"
+            exit 1
+          fi
+
+      - name: Review the added dependencies
+        if: github.event_name == 'pull_request' && !cancelled()
+        uses: actions/dependency-review-action@a1d282b36b6f3519aa1f3fc636f609c47dddb294 # v5.0.0
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
+
+      - name: Find the languages
+        id: languages
+        if: github.event_name != 'merge_group' && !cancelled()
+        run: |
+          set -euo pipefail
+          found=()
+          has() { [ -n "$(git ls-files -- "$@" | head -n 1)" ]; }
+          if has '.github/workflows/*.yml' '.github/workflows/*.yaml'; then found+=(actions); fi
+          if has '*.cs'; then found+=(csharp); fi
+          if has '*.js' '*.jsx' '*.mjs' '*.cjs' '*.ts' '*.tsx'; then found+=(javascript-typescript); fi
+          if has '*.py'; then found+=(python); fi
+          list=$(IFS=,; echo "${found[*]}")
+          echo "list=$list" >> "$GITHUB_OUTPUT"
+          echo "Languages: ${list:-none}"
+
+      - name: Prepare CodeQL
+        if: steps.languages.outputs.list != '' && !cancelled()
+        uses: github/codeql-action/init@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          languages: ${{ steps.languages.outputs.list }}
+          build-mode: none
+
+      - name: Analyse
+        if: steps.languages.outputs.list != '' && !cancelled()
+        uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          output: ${{ runner.temp }}/sarif
+          upload: never
+          upload-database: false
+
+      - name: Fail on a serious finding
+        if: steps.languages.outputs.list != '' && !cancelled()
+        run: python3 "$RUNNER_TEMP/platform/.github/scripts/security_findings.py" "$RUNNER_TEMP/sarif"

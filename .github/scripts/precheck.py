@@ -27,7 +27,7 @@ MARKDOWN_CONFIG = (
 # (name, command, endings of changed files that call for it)
 CHECKS = [
     ("tofu fmt", ["tofu", "fmt", "-check", "-diff", "-recursive", "-no-color"], (".tf",)),
-    ("actionlint", ["actionlint", "-no-color"], (".yml", ".yaml")),
+    ("actionlint", ["actionlint", "-no-color", "-ignore", 'property "workflow_(repository|sha)" is not defined'],(".yml", ".yaml")),
     ("action pins", ["python", ".github/scripts/check-pins.py"], (".yml", ".yaml")),
     ("shellcheck", ["shellcheck", ".github/scripts/*.sh"], (".sh",)),
     ("skill pointers", ["python", ".github/scripts/check-skills.py"], (".md",)),

@@ -1,0 +1,94 @@
+name: Release
+
+# Reusable. Releases a repository by itself when a change merges: release-please keeps
+# one release pull request open with the next version and the changelog, and tags the
+# version when that pull request merges (docs/v3/repositories.md section 4 in
+# tl-product-ideas). A repository's release-please.yml calls it:
+#
+#   on:
+#     push:
+#       branches: [main]
+#   permissions: {}
+#   jobs:
+#     release:
+#       permissions: {}
+#       uses: TrislabCompany/tl-platform/.github/workflows/release.yml@<sha> # app-workflows/vX.Y.Z
+#       with:
+#         client-id: <the Client ID of trislab-release-please>
+#       secrets: inherit
+#
+# The repository needs:
+#   - release-please-config.json and .release-please-manifest.json at its root;
+#   - the trislab-release-please app installed on it. Only an app's pull request starts the
+#     required checks and gets through the merge queue;
+#   - the environment `release`, open to main only, with the app's key in the secret
+#     RELEASE_APP_KEY. So no other branch and no pull request can read the key.
+#
+# The release pull request goes through the release lane of verifier.yml. Auto-merge is
+# turned on for it only while FACTORY_AUTO_MERGE is `on`; otherwise a person merges it.
+
+on:
+  workflow_call:
+    inputs:
+      client-id:
+        description: The Client ID of the trislab-release-please app. It is not secret
+        type: string
+        required: true
+    secrets:
+      RELEASE_APP_KEY:
+        description: The private key of trislab-release-please, kept in the caller's environment `release`
+        required: false
+
+permissions: {}
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    concurrency:
+      group: release-please
+      cancel-in-progress: false
+    permissions: {}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Get the app's token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.client-id }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Update the release pull request, or release
+        id: release
+        uses: googleapis/release-please-action@668c1de704f17c706ec89857d41bc761a4835d9a # v5.0.2
+        with:
+          token: ${{ steps.token.outputs.token }}
+          target-branch: ${{ github.ref_name }}
+
+      - name: Turn on auto-merge
+        if: steps.release.outputs.prs_created == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPO: ${{ github.repository }}
+          PULLS: ${{ steps.release.outputs.prs }}
+          SWITCH: ${{ vars.FACTORY_AUTO_MERGE }}
+        run: |
+          set -euo pipefail
+          switch=$(tr -d '[:space:]' <<< "$SWITCH" | tr '[:upper:]' '[:lower:]')
+          for number in $(jq -r '.[].number' <<< "$PULLS"); do
+            if [ "$switch" != on ]; then
+              echo "::notice::FACTORY_AUTO_MERGE is '${SWITCH:-not set}', so the release pull request #$number waits for a person"
+              continue
+            fi
+            id=$(gh api "repos/$REPO/pulls/$number" --jq .node_id)
+            # shellcheck disable=SC2016 # GraphQL variables
+            gh api graphql -f id="$id" -f query='
+              mutation($id: ID!) { enablePullRequestAutoMerge(input: {pullRequestId: $id, mergeMethod: SQUASH}) {
+                pullRequest { number } } }' --jq '"Auto-merge is on for #\(.data.enablePullRequestAutoMerge.pullRequest.number)"'
+          done

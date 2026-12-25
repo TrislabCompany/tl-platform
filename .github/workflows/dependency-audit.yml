@@ -102,7 +102,7 @@ jobs:
       - if: steps.runtimes.outputs.npm_dirs != '' || steps.runtimes.outputs.pnpm_dirs != ''
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 26
           package-manager-cache: false
 
       # Each finding becomes one line: severity <tab> advisory <tab> package <tab> where.
@@ -144,6 +144,8 @@ jobs:
             echo "::endgroup::"
           done
 
+          # Node 25 and later ship without Corepack.
+          [ -z "$PNPM_DIRS" ] || npm install --global corepack@0.37.0
           for dir in $PNPM_DIRS; do
             echo "::group::pnpm audit $dir"
             pm=$(jq -r '.packageManager // empty' "$dir/package.json")

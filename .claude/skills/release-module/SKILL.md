@@ -1,6 +1,6 @@
 ---
 name: release-module
-description: Release one tl-platform module — landing-zone, a stamp template such as aca-app, app-workflows, or an image such as platform-placeholder — by choosing its next version, writing its Changes entry and release notes, and opening the release PR; after the merge, check the commit and hand the exact tag command to an organization owner (an rc first for app-workflows). Use when the user asks to release, version or tag a module, or to prepare a module release.
+description: Release one tl-platform module — landing-zone, a stamp template such as aca-app, app-workflows, or an image such as platform-placeholder — by choosing its next version, writing its Changes entry and release notes, and opening the release PR; after the merge, check the commit and create the tag with factory tag (an rc first for app-workflows). Use when the user asks to release, version or tag a module, or to prepare a module release.
 ---
 
 # release-module

@@ -22,7 +22,7 @@ The same block starts the `AGENTS.md` of every Trislab repository, so an agent i
   - starter scaffolding: `tl-product-saas` (not created yet), `tl-product-webapp` (today `tl-template-webapp`) or `tl-template-website`;
   - a product's own code: its product repository;
   - a product idea, plan, decision or hand-off plan: `tl-product-ideas` (private).
-- **Released as:** a tag `<module>/vX.Y.Z` per module, which an organization owner creates on the merge commit (see Rules).
+- **Released as:** a tag `<module>/vX.Y.Z` per module, which `factory tag` or an organization owner creates on the merge commit (see Rules).
 - **Skills:** `.agents/skills/`, listed under [Skills](#skills).
 - **Scripts:** each stamp template's `generate.ps1`, and the commands under [Checks](#checks).
   - `observability/claude-code/usage.py` summarises Claude Code's local session logs per day, repository and branch and compares them with the local stack; `--publish`, which `setup.py` schedules, sends the stack the daily totals by repository worked in (`observability/README.md`).
@@ -97,7 +97,7 @@ These steps work from a clone of this repository alone. This repository's own ru
 
 ## Rules
 
-- **Tags.** A release tag is `<module>/v<major>.<minor>.<patch>`, where `<module>` is the folder's last path segment. Only an organization owner creates one, on the merge commit of a merged PR. A tag is never moved, deleted or reused, a deleted rc included; a fix is a new version. Never tag `v*`.
+- **Tags.** A release tag is `<module>/v<major>.<minor>.<patch>`, where `<module>` is the folder's last path segment. It goes on the merge commit of a merged PR. An agent creates it only with `factory tag` (skill `release-module`), never with `git tag` and a push; an organization owner may also create it by hand. A tag is never moved, deleted or reused, a deleted rc included; a fix is a new version. Never tag `v*`.
 - **Semantic versioning** by what a consumer must do:
   - stamp template (spec 06 section 8): major when a stamp needs a `stamp.yaml` change or the plan recreates a resource that holds data or traffic; minor for new optional fields or resources; patch for a fix with no interface change;
   - `app-workflows` (spec 13 section 9): major for a new required input, a permission the callers must grant, or a `platform.yaml` field; minor for a feature; patch for a fix. Renovate never bumps a major, so the bump PR makes the caller changes;
@@ -133,5 +133,5 @@ Skills live only in `.agents/skills/<name>/SKILL.md`. When a task matches a skil
 
 | Skill | Use when |
 | --- | --- |
-| [`release-module`](.agents/skills/release-module/SKILL.md) | Releasing a module: choosing its version, writing its Changes entry and opening the release PR; after the merge, preparing the tag for an organization owner |
+| [`release-module`](.agents/skills/release-module/SKILL.md) | Releasing a module: choosing its version, writing its Changes entry and opening the release PR; after the merge, creating the tag with `factory tag` |
 | [`rollout-module`](.agents/skills/rollout-module/SKILL.md) | Taking a released module version to its consumers: the bump PRs in `tl-cloud-infrastructure` ring by ring, or in the app repositories and templates |

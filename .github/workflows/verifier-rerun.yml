@@ -1,0 +1,60 @@
+name: Verifier Rerun
+
+# Reusable. Runs `verify-gate` again when a verdict arrives, because a commit status
+# starts no pull request workflow and the check is red until then
+# (docs/v3/quality-gates.md section 6 in tl-product-ideas). A repository's
+# verifier-rerun.yml calls it:
+#
+#   on: status
+#   permissions: {}
+#   jobs:
+#     rerun:
+#       if: github.event.context == 'verifier' && github.event.state != 'pending'
+#       permissions:
+#         actions: write
+#       uses: TrislabCompany/tl-platform/.github/workflows/verifier-rerun.yml@<sha> # app-workflows/vX.Y.Z
+#
+# It decides nothing: whoever posted the status, verify-gate reads it again itself.
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  rerun:
+    name: rerun
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Run verify-gate again
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.event.sha }}
+        run: |
+          set -euo pipefail
+          # A run that is still going may have read the statuses before this one came,
+          # and only a finished run can be run again.
+          for _ in $(seq 30); do
+            run=$(gh api "repos/$REPO/actions/workflows/verifier.yml/runs?head_sha=$SHA&event=pull_request&per_page=1" \
+              --jq '.workflow_runs[0] // empty | "\(.id) \(.status)"')
+            if [ -z "$run" ]; then
+              echo "::notice::verify-gate has not run on $SHA, so there is nothing to run again"
+              exit 0
+            fi
+            read -r id status <<< "$run"
+            if [ "$status" = completed ]; then
+              gh api -X POST "repos/$REPO/actions/runs/$id/rerun" > /dev/null
+              echo "verify-gate runs again: $GITHUB_SERVER_URL/$REPO/actions/runs/$id"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::verify-gate on $SHA did not finish in 5 minutes. Run it again by hand: $GITHUB_SERVER_URL/$REPO/actions/runs/$id"
+          exit 1

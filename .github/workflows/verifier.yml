@@ -1,0 +1,107 @@
+name: Verifier
+
+# Reusable. The required check `verify-gate / verify-gate`: no pull request
+# merges without the verdict of the independent verifier (docs/v3/quality-gates.md
+# sections 6 and 7 in tl-product-ideas). A repository's verifier.yml calls it, and
+# the file keeps that name, because verifier-rerun.yml looks it up:
+#
+#   on:
+#     pull_request:
+#     merge_group:
+#   permissions: {}
+#   jobs:
+#     verify-gate:
+#       permissions:
+#         contents: read
+#         pull-requests: read
+#         statuses: read
+#       uses: TrislabCompany/tl-platform/.github/workflows/verifier.yml@<sha> # app-workflows/vX.Y.Z
+#
+# It passes in two cases:
+#   - the trislab-verifier app itself posted a green status `verifier` on the pull
+#     request's latest commit. The same status by anyone else does not count;
+#   - the release lane: the release app opened the pull request, GitHub signed every
+#     commit as made by that app, and every changed file is in release-paths.
+#
+# In the merge queue it reads the pull request's number from the queue's branch and
+# checks that pull request again.
+
+on:
+  workflow_call:
+    inputs:
+      release-paths:
+        description: The files a release pull request may change without a verdict, one per line. A * matches any characters, / included
+        type: string
+        required: false
+        default: |
+          CHANGELOG.md
+          */CHANGELOG.md
+          .release-please-manifest.json
+
+permissions: {}
+
+jobs:
+  verify-gate:
+    name: verify-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+      statuses: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Look for the verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          QUEUE_REF: ${{ github.event.merge_group.head_ref }}
+          VERIFIER: trislab-verifier[bot]
+          RELEASE_APP: trislab-release-please[bot]
+          RELEASE_PATHS: ${{ inputs.release-paths }}
+        run: |
+          set -euo pipefail
+          if [[ $QUEUE_REF =~ /pr-([0-9]+)-[0-9a-f]+$ ]]; then PR=${BASH_REMATCH[1]}; fi
+          if [ -z "$PR" ]; then
+            echo "::error::This run belongs to no pull request. Call the workflow on pull_request and merge_group only"
+            exit 1
+          fi
+          pull=$(gh api "repos/$REPO/pulls/$PR")
+          sha=$(jq -r .head.sha <<< "$pull")
+          author=$(jq -r .user.login <<< "$pull")
+
+          # The newest status comes first.
+          verdict=$(gh api --paginate "repos/$REPO/commits/$sha/statuses?per_page=100" |
+            jq -rs --arg by "$VERIFIER" '[.[][] | select(.context == "verifier" and .creator.login == $by)][0].state // "none"')
+          echo "#$PR by $author, commit $sha: the verdict is $verdict"
+          if [ "$verdict" = success ]; then exit 0; fi
+
+          if [ "$verdict" = none ] && [ "$author" = "$RELEASE_APP" ]; then
+            strange=$(gh api --paginate "repos/$REPO/pulls/$PR/commits?per_page=100" |
+              jq -rs --arg by "$RELEASE_APP" '.[][] | select(.author.login != $by or .commit.verification.verified != true) | .sha')
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)')
+            other=""
+            while IFS= read -r file; do
+              allowed=false
+              while IFS= read -r pattern; do
+                # shellcheck disable=SC2053 # the pattern is a glob
+                if [ -n "$pattern" ] && [[ $file == $pattern ]]; then allowed=true; fi
+              done <<< "$RELEASE_PATHS"
+              if [ "$allowed" = false ]; then other+="$file "; fi
+            done <<< "$files"
+            if [ -z "$strange$other" ]; then
+              echo "::notice::A release pull request that changes only release files needs no verdict"
+              exit 0
+            fi
+            echo "Not in the release lane. Commits the app did not make: ${strange:-none}. Other files: ${other:-none}"
+          fi
+
+          if [ "$verdict" = none ]; then
+            echo "::error::trislab-verifier has not judged commit $sha yet. 'factory verify' does that, and this check then runs again by itself"
+          else
+            echo "::error::The verdict on commit $sha is $verdict. Fix what the verifier found and push"
+          fi
+          exit 1

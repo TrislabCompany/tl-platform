@@ -5,9 +5,10 @@
     python observability/check.py --privacy
     python observability/check.py --compose
 
---privacy sends the collector one made-up event with a marker in every field it must delete, reads the
-event back from Loki and fails when a marker was stored or a name that must stay is missing. The event
-stays in Loki under the service "privacy-canary", which no dashboard reads.
+--privacy sends the collector two made-up events with a marker in every field it must delete, reads them
+back from Loki and fails when a marker was stored or a name that must stay is missing. The second is an
+MCP call: its server and tool names must stay, the rest of its tool_parameters must not. The events
+stay in Loki under the service "privacy-canary", which no dashboard reads.
 
 --compose parses docker-compose.yml with `docker compose config -q`, so a broken file (a duplicate key, an
 undefined volume) fails here and not at the next `docker compose up`.
@@ -48,7 +49,10 @@ DROPPED_FROM_RESOURCE = (
     "vcs.owner.name", "vcs.repository.url.full", "workspace.host_paths",
     "vcs.ref.head.name", "vcs.ref.head.revision", "vcs.ref.head.type",
 )
-KEPT = ("skill.name", "agent.name", "agent_type", "invocation_trigger", "error_type", "tool_name")
+# What the collector copies out of an MCP call's tool_parameters before it deletes them.
+KEPT_FROM_PARAMETERS = ("mcp_server_name", "mcp_tool_name")
+KEPT = ("skill.name", "agent.name", "agent_type", "invocation_trigger", "error_type", "tool_name",
+        *KEPT_FROM_PARAMETERS)
 
 
 def attributes(values: dict) -> list:
@@ -60,11 +64,14 @@ def canary(run: str, now: int) -> dict:
     resource = {"service.name": "privacy-canary"}
     resource.update({key: f"leak-{run}-resource-{key}" for key in DROPPED_FROM_RESOURCE})
     record = {key: f"leak-{run}-record-{key}" for key in DROPPED}
-    record.update({key: f"kept-{run}-{key}" for key in KEPT})
+    record.update({key: f"kept-{run}-{key}" for key in KEPT if key not in KEPT_FROM_PARAMETERS})
     record["canary_run"] = run
-    return {"resourceLogs": [{"resource": {"attributes": attributes(resource)}, "scopeLogs": [{"logRecords": [{
-        "timeUnixNano": str(now), "body": {"stringValue": "privacy canary"},
-        "attributes": attributes(record)}]}]}]}
+    parameters = {key: f"kept-{run}-{key}" for key in KEPT_FROM_PARAMETERS}
+    parameters.update({key: f"leak-{run}-inside-{key}" for key in ("full_command", "arguments")})
+    mcp_call = {"tool_name": "mcp_tool", "tool_parameters": json.dumps(parameters), "canary_run": run}
+    return {"resourceLogs": [{"resource": {"attributes": attributes(resource)}, "scopeLogs": [{"logRecords": [
+        {"timeUnixNano": str(now + i), "body": {"stringValue": "privacy canary"}, "attributes": attributes(values)}
+        for i, values in enumerate((record, mcp_call))]}]}]}
 
 
 def verdict(run: str, streams: list) -> list:
@@ -73,6 +80,8 @@ def verdict(run: str, streams: list) -> list:
     problems = [f"stored, must be deleted: {where} {key}"
                 for where, keys in (("record", DROPPED), ("resource", DROPPED_FROM_RESOURCE))
                 for key in keys if f"leak-{run}-{where}-{key}\"" in stored]
+    if f"leak-{run}-inside-" in stored:
+        problems.append("stored, must be deleted: the content of tool_parameters")
     return problems + [f"missing, must be kept: {key}" for key in KEPT if f"kept-{run}-{key}\"" not in stored]
 
 

@@ -30,6 +30,18 @@ processors:
       - { key: vcs.ref.head.name, action: delete }
       - { key: vcs.ref.head.revision, action: delete }
       - { key: vcs.ref.head.type, action: delete }
+  # An MCP call reports tool_name "mcp_tool"; the server and tool are only inside tool_parameters,
+  # which attributes/privacy deletes. Copy the two names out first, and nothing else. It runs before
+  # attributes/privacy in the logs pipeline. error_mode silent: an error message could quote the value.
+  transform/mcp_names:
+    error_mode: silent
+    log_statements:
+      - context: log
+        conditions:
+          - log.attributes["tool_name"] == "mcp_tool" and IsString(log.attributes["tool_parameters"])
+        statements:
+          - set(log.attributes["mcp_server_name"], ParseJSON(log.attributes["tool_parameters"])["mcp_server_name"])
+          - set(log.attributes["mcp_tool_name"], ParseJSON(log.attributes["tool_parameters"])["mcp_tool_name"])
   attributes/privacy:
     actions:
       - { key: user.email, action: delete }
@@ -79,7 +91,7 @@ service:
       exporters: [otlp_http/prometheus]
     logs:
       receivers: [otlp]
-      processors: [memory_limiter, resource/privacy, attributes/privacy, batch]
+      processors: [memory_limiter, transform/mcp_names, resource/privacy, attributes/privacy, batch]
       exporters: [otlp_http/loki]
     traces:
       receivers: [otlp]

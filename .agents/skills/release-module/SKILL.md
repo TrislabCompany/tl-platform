@@ -1,11 +1,11 @@
 ---
 name: release-module
-description: Release one tl-platform module — landing-zone, a stamp template such as aca-app, app-workflows, or an image such as platform-placeholder — by choosing its next version, writing its Changes entry and release notes, and opening the release PR; after the merge, check the commit and hand the exact tag command to an organization owner (an rc first for app-workflows). Use when the user asks to release, version or tag a module, or to prepare a module release.
+description: Release one tl-platform module — landing-zone, a stamp template such as aca-app, app-workflows, or an image such as platform-placeholder — by choosing its next version, writing its Changes entry and release notes, and opening the release PR; after the merge, check the commit and create the tag with factory tag (an rc first for app-workflows). Use when the user asks to release, version or tag a module, or to prepare a module release.
 ---
 
 # release-module
 
-Prepares a release of one module of this repository. The release is a PR; the tag is created after the merge by an organization owner, never by this skill. The rules are in [AGENTS.md](../../../AGENTS.md#rules).
+Prepares a release of one module of this repository. The release is a PR; after the merge, `tag` creates the tag as the factory app. The rules are in [AGENTS.md](../../../AGENTS.md#rules).
 
 ## Commands
 
@@ -13,7 +13,7 @@ Prepares a release of one module of this repository. The release is a PR; the ta
 | --- | --- |
 | `release-module status [<module>]` | Lists each module, its last tag, and the merged commits since then that touch its folder |
 | `release-module prepare <module>` | Proposes the version and opens (or updates) the release PR |
-| `release-module tag <module>` | After the merge: checks the commit and prints the tag command for an organization owner |
+| `release-module tag <module>` | After the merge: checks the commit and creates the tag with `factory tag` |
 
 `<module>` is the folder's last path segment: `landing-zone`, `aca-app`, `app-workflows`, `platform-placeholder`.
 
@@ -45,17 +45,16 @@ Prepares a release of one module of this repository. The release is a PR; the ta
 2. Check the `check` run of that PR passed, and the tag still doesn't exist.
 3. **`app-workflows`:** the first tag is `app-workflows/vX.Y.Z-rc.1` on that commit. It is tested in the canary `tl-product-webapp`, the webapp starter: a normal PR there pins its callers to the rc and must pass `ci / ci`; once merged, its deploy run must be green. Only when both work does the same commit get `app-workflows/vX.Y.Z`. Until the starter has a stamp, its deploy run builds nothing, so an rc that changes how images are built, deployed or released says in its release PR that those jobs are proven only by the first repository with a stamp. A failed rc is fixed by a new PR and the next rc, never a moved tag.
 4. **An image:** the tag starts its build workflow, which refuses a version already pushed. Report the image's digest from that run; templates pin it by digest.
-5. Print the exact commands for an organization owner, an annotated tag pushed alone:
+5. Create the tag with the factory's command, from the `tl-product-ideas` clone next to this repository. It makes an annotated tag as `trislab-factory` and refuses a commit, a version or a name that breaks a rule. Run it with `--dry-run` first:
 
    ```bash
-   git tag -a <module>/vX.Y.Z <sha> -m "<module> vX.Y.Z"
-   git push origin refs/tags/<module>/vX.Y.Z
+   python ../tl-product-ideas/.factory/factory.py tag tl-platform <module>/vX.Y.Z --sha <sha>
    ```
 
-   Never push with `--tags` or `--follow-tags`, and never with a workflow's token.
+   When it is refused, report why; never create the tag another way.
 6. Once tagged, suggest `rollout-module <module> vX.Y.Z`.
 
 ## Rules
 
-- Never create, move or delete a tag yourself. Never merge or approve a PR.
+- Create a tag only with `factory tag`; never move or delete one. Never merge or approve a PR.
 - One module per release PR, so each tag releases one reviewed change set.

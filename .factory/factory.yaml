@@ -1,0 +1,80 @@
+# Generated from `tl-product-ideas` (.factory/factory.yaml), do not edit here.
+# The settings of the factory, changed only by a person (docs/v3/running-the-factory.md).
+# The kill switch is not here: it is FACTORY_AUTO_MERGE, a variable of the organisation, and also one of tl-product-ideas,
+# because a private repository cannot read the organisation's on the free plan.
+
+# The repository from which every wave is seen. In any other repository the commands see only its own wave.
+headquarters: tl-product-ideas
+
+# The GitHub logins of the team factory-owners: only their answer to a UAT counts. A list here, and not the team, because
+# the checks of a pull request cannot read an organisation's teams.
+owners: [tl-janskof, trislabinfo]
+
+# How many heavy runs (integration tests, browser suites, image builds) may run at once on this computer.
+slots: 2
+
+# What this computer can carry. `session` starts nothing new above a limit; running work is never stopped. Tokens are
+# counted and shown, and stop nothing (docs/v3/software-factory/resources.md).
+limits:
+  workers: 6              # builders at once, of every wave
+  load_per_thread: 1.0    # the load of the last minute, divided by the number of threads
+  free_memory_gb: 16      # measured only at a start; the workers and heavy runs grow after it
+  free_disk_gb: 20        # on the disk of the workspace
+
+# The circuit breaker stops an item after this many failures. A check to ignore is red for a reason outside the change:
+# merge-gate in the merge queue while the kill switch is off or main is red, verify-gate until the verifier has answered.
+breaker:
+  failures: 3
+  ignore_checks: [merge-gate, verify-gate]
+
+# The workflow files of those two checks, which `metrics` leaves out of the CI first pass. Nothing else may be in them.
+gate_workflows: [merge-gate, verifier]
+
+# The check of a pull request that runs the acceptance tests of its step.
+acceptance_check: acceptance
+
+# The repositories without an `acceptance` check: the check that proves their work, which `merge` asks for and the
+# evidence records.
+proof_checks: {tl-product-ideas: ci, tl-platform: check, tl-cloud-infrastructure: plan}
+
+# `tick` lists a builder as stuck when nothing in its worktree has changed for this long.
+stuck_minutes: 60
+
+# The local collector of tl-platform/observability, which shows the factory log on its Grafana board. The log stays a
+# file: a stack that is not running loses only the picture. Remove the line to send nothing.
+telemetry: http://127.0.0.1:14318
+
+# Pull requests with these branches belong to no step: releases and the generated sweeps. A spec pull request has the branch
+# spec-<milestone>-<topic>. In the headquarters and where a person merges, a pull request may have no step.
+branches_without_step: ["release-please--*", "agent-docs-*", "digest-*"]
+
+# `deps` takes no release that is younger than this. Our own packages are dated by the releases of their repository.
+deps_min_age_days: 7
+own_packages: {"Trislab.*": tl-framework, "@trislabcompany/*": tl-framework}
+
+# The ids of the two GitHub Apps, which are public. An installation is found for each repository when a token is made.
+apps: {trislab-factory: 6287765, trislab-verifier: 6287762}
+
+# The apps whose pull requests merge by themselves, and the repositories where a person merges every pull request.
+auto_merge_authors: [trislab-factory]
+person_merges: [tl-cloud-infrastructure]
+
+# The starters, whose pull requests the verifier also gives the list of every product ids (starter-guard).
+starters: [tl-product-saas, tl-product-webapp, tl-product-website]
+
+# Repositories that a plan may name and that no catalog or list above holds.
+other_repos: [trislab-worker-form-handler]
+
+# The waves: a name, the repository, and the folder of its backlog when that is not docs/plan.
+# A product without a repository has its backlog in tl-product-ideas (folder: product-saas/<family>/<id>/plan).
+# It is added here when its backlog is moved to the v3 layout (C5).
+# `uat` says how a person tests a milestone: product (when it is left out), framework, platform, starter or factory. It is
+# none where a person approves every pull request anyway.
+waves:
+  - {name: factory, repo: tl-product-ideas, uat: factory}
+  - {name: framework, repo: tl-framework, uat: framework}
+  - {name: platform, repo: tl-platform, uat: platform}
+  - {name: infrastructure, repo: tl-cloud-infrastructure, uat: none}
+  - {name: saas-starter, repo: tl-product-saas, uat: starter}
+  - {name: webapp-starter, repo: tl-product-webapp, uat: starter}
+  - {name: construction, repo: trislab-saas-construction}

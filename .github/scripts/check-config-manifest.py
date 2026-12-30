@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check a Container App's settings against the app's settings manifest (D-47).
+"""Check a Container App's settings against the app's settings manifest (ADR-016).
 
   check-config-manifest.py <config-manifest.json> <container-app.json> <label> <environment>
 

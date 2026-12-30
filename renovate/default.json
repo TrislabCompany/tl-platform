@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "The Trislab default for every repository: weekly grouped updates, digests pinned, security fixes at once. Every update is put on auto-merge, which merges it once a person approves it and the required checks pass. Auto-merge stays on for minor and major updates only until the first product is in production (tl-product-ideas D-40).",
+  "description": "The Trislab default for every repository: weekly grouped updates, digests pinned, security fixes at once. Every update is put on auto-merge, which merges it once a person approves it and the required checks pass. Auto-merge stays on for minor and major updates only until the first product is in production (tl-product-ideas ADR-023).",
   "extends": [
     "config:recommended",
     ":dependencyDashboard",

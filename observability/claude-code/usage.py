@@ -132,7 +132,7 @@ def repository(url: str) -> tuple[str, str]:
 def checkout(path: str) -> tuple[str, str, str] | None:
     """(repository, owner/repository or "", branch or "") of the checkout that holds a path.
 
-    A removed worktree is found by its name: <repository folder>-<topic>, on the branch <topic> (D-49)."""
+    A removed worktree is found by its name: <repository folder>-<topic>, on the branch <topic> (ADR-033)."""
     target = pathlib.Path(native(path))
     if not target.is_absolute():
         return None

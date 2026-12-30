@@ -269,7 +269,7 @@ jobs:
           fi
 
           # Check every app's settings against its config-manifest.json, which sits
-          # next to the app's Dockerfile, before anything changes (D-47): every
+          # next to the app's Dockerfile, before anything changes (ADR-016): every
           # required setting of the Environment's tier has a value or a secret, and no
           # secret is a plain value. The tier maps to a manifest environment: dev and
           # previews (prN) to dev, the release tier to test, prod to prod.
@@ -277,7 +277,7 @@ jobs:
           # .github/scripts/check-config-manifest.py of tl-platform.
           cat > "$dir/check-config-manifest.py" <<'PY'
           #!/usr/bin/env python3
-          """Check a Container App's settings against the app's settings manifest (D-47).
+          """Check a Container App's settings against the app's settings manifest (ADR-016).
 
             check-config-manifest.py <config-manifest.json> <container-app.json> <label> <environment>
 

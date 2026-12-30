@@ -37,6 +37,10 @@ A plugin's use is read from names: the `plugin:` prefix of its skills and the `p
 
 **Portainer** starts with the stack: a web view of the local Docker containers, at <https://127.0.0.1:19443> (self-signed certificate, so the browser warns once). On first run, create the admin user within 5 minutes; Portainer then closes its setup page for safety, and `docker compose restart portainer` reopens it. A setup token may be printed in `docker compose logs portainer`. Portainer mounts the Docker socket read-write, because it must start, stop and inspect containers: that is root-equivalent access to the host's Docker. It is a local developer tool, on `127.0.0.1` only, and its admin password is the only protection, so choose a strong one. Its data is in the `portainer` volume.
 
+## Software factory
+
+The dashboard **Software factory** shows the log of the software factory: events by kind and over time, what went wrong, and every event, for all waves or the ones that the **Wave** box matches. The factory sends each line of its log to the collector (`telemetry` in its `factory.yaml`) under the service `factory`, with the event, repository, task number, cause, wave, lane, computer name and profile name. A line that is sent while the stack is down stays only in the factory's own log file.
+
 ## Two rules for the repository
 
 | Panels | A request counts under | Source |

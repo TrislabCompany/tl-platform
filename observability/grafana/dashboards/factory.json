@@ -1,0 +1,97 @@
+{
+  "uid": "factory",
+  "title": "Software factory",
+  "schemaVersion": 41,
+  "timezone": "browser",
+  "templating": {
+    "list": [
+      {
+        "name": "wave",
+        "label": "Wave (regex)",
+        "type": "textbox",
+        "query": ".*",
+        "current": { "text": ".*", "value": ".*" },
+        "options": []
+      }
+    ]
+  },
+  "time": { "from": "now-14d", "to": "now" },
+  "refresh": "1m",
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Events by kind",
+      "description": "From the factory log of the computers that send here, in the chosen time range.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 0, "y": 0, "w": 24, "h": 5 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "expr": "sum by (event) (count_over_time({service_name=\"factory\"} | wave=~\"${wave:raw}\" [$__range]))",
+          "queryType": "instant",
+          "instant": true,
+          "legendFormat": "{{event}}"
+        }
+      ],
+      "fieldConfig": { "defaults": { "noValue": "0", "color": { "mode": "fixed", "fixedColor": "text" } }, "overrides": [] },
+      "options": { "textMode": "value_and_name", "colorMode": "none", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"] } }
+    },
+    {
+      "id": 2,
+      "type": "timeseries",
+      "title": "Events over time",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 0, "y": 5, "w": 24, "h": 8 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "expr": "sum by (event) (count_over_time({service_name=\"factory\"} | wave=~\"${wave:raw}\" [$__interval]))",
+          "queryType": "range",
+          "legendFormat": "{{event}}"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": { "custom": { "drawStyle": "bars", "fillOpacity": 80, "stacking": { "mode": "normal" } } },
+        "overrides": []
+      },
+      "options": { "legend": { "displayMode": "list", "placement": "bottom" }, "tooltip": { "mode": "multi" } },
+      "interval": "1h"
+    },
+    {
+      "id": 3,
+      "type": "logs",
+      "title": "What went wrong",
+      "description": "Failures, refusals, stopped tasks, UAT rejections and verifier escapes.",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 0, "y": 13, "w": 24, "h": 9 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "expr": "{service_name=\"factory\"} | wave=~\"${wave:raw}\" | event=~\"failure|refused|breaker|uat-rejected|escape\" | line_format \"{{.event}}  {{.repository}} {{.step}}  {{.cause}}\"",
+          "queryType": "range"
+        }
+      ],
+      "options": { "showTime": true, "sortOrder": "Descending", "wrapLogMessage": true, "enableLogDetails": true }
+    },
+    {
+      "id": 4,
+      "type": "logs",
+      "title": "Every event",
+      "datasource": { "type": "loki", "uid": "loki" },
+      "gridPos": { "x": 0, "y": 22, "w": 24, "h": 12 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "loki", "uid": "loki" },
+          "expr": "{service_name=\"factory\"} | wave=~\"${wave:raw}\" | line_format \"{{.event}}  {{.repository}} {{.step}}  {{.cause}}  ({{.computer}})\"",
+          "queryType": "range"
+        }
+      ],
+      "options": { "showTime": true, "sortOrder": "Descending", "wrapLogMessage": true, "enableLogDetails": true }
+    }
+  ]
+}

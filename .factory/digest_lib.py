@@ -29,6 +29,8 @@ TITLE = re.compile(r"^# (ADR-\d{3}): (.+?)[ \t]*$", re.M)
 ENTRY = re.compile(r"^## ((?:ADR|D)-\d+): (.+)\n\n(.+)$", re.M)  # D-n: a digest from before the new numbers
 NOT_IN_STARTERS = re.compile(r"^\|[ \t]*\*\*In starters\*\*[ \t]*\|[ \t]*`?no\b", re.M | re.I)
 OURS = "trislab"  # the company, not a product: its site has this id
+APPLIES_TO = re.compile(r"^\|[ \t]*\*\*Applies to\*\*[ \t]*\|.*$", re.M)
+ROOT_LINK = re.compile(r"\]\(\.\./\.\./\.\./([^)#\s]+)")  # from docs/v3/decisions/ to the top of the headquarters
 MOVED = re.compile(r"^\| (D-\d+) \| (\[ADR-\d{3}\].*)$", re.M)
 
 
@@ -71,30 +73,41 @@ def _names(product, text):
     return re.search(rf"(?<![\w-])(?:trislab-(?:saas|webapp)-)?{words}(?![\w-])", text, re.I)
 
 
-def for_starter(files, entries, ids):
-    """The entries of a starter, which every new product is copied from: without the decisions marked `In starters: no`, and
-    none of the rest holds a product's id, also with spaces for hyphens, with capitals or as `trislab-saas-<id>`. That
-    check is a net for a forgotten mark, not a proof: a repository or working name that differs from the id passes it."""
-    skip = {t.group(1) for t in (TITLE.search(text) for text in files.values() if NOT_IN_STARTERS.search(text)) if t}
+def _binds(text, product):
+    """Whether the decision's row `Applies to` links to the product or to its family."""
+    row = APPLIES_TO.search(text)
+    folder = product["path"].rstrip("/")
+    mine = {f"{folder}/README.md", f"{folder.rpartition('/')[0]}/README.md"}
+    return bool(row and mine & set(ROOT_LINK.findall(row.group(0))))
+
+
+def for_repository(files, entries, products, repo):
+    """The entries of a repository. A decision marked `In starters: no` binds only some products: it stays out, except in
+    the repository of a product that its row `Applies to` links to. None of the entries holds another product's id, also
+    with spaces for hyphens, with capitals or as `trislab-saas-<id>`. That check is a net for a forgotten mark, not a
+    proof: a repository or working name that differs from the id passes it."""
+    own = [p for p in products if p["repo"] == repo]
+    skip = set()
+    for text in files.values():
+        title = TITLE.search(text)
+        if title and NOT_IN_STARTERS.search(text) and not any(_binds(text, p) for p in own):
+            skip.add(title.group(1))
     out = {n: entry for n, entry in entries.items() if n not in skip}
-    bad = [f"{n}: names the product {i}" for n, (title, words) in sorted(out.items()) for i in sorted(ids)
-           if i != OURS and _names(i, f"{title}\n{words}")]
+    others = sorted({p["id"] for p in products} - {p["id"] for p in own} - {OURS})
+    bad = [f"{n}: names the product {i}" for n, (title, words) in sorted(out.items()) for i in others
+           if _names(i, f"{title}\n{words}")]
     if bad:
-        raise DigestError("\n  ".join(["nothing is written, a starter's digest names products (change the summary, or "
-                                       "mark the decision `In starters: no`):", *bad]))
+        raise DigestError("\n  ".join([f"nothing is written, the digest of {repo} names other products (change the "
+                                       "summary, or mark the decision `In starters: no`):", *bad]))
     return out
 
 
-def per_repository(files, entries, repos, starters, product_ids):
-    """{repo: its entries}. A starter gets those of for_starter, every other repository all of them. `product_ids` is called
-    only when a starter is among the repos."""
-    if not set(repos) & set(starters):
-        return dict.fromkeys(repos, entries)
-    ids = product_ids()
-    if not ids:
-        raise DigestError("the catalogs name no product, so a starter's digest cannot be checked")
-    clean = for_starter(files, entries, ids)
-    return {repo: clean if repo in starters else entries for repo in repos}
+def per_repository(files, entries, repos, products):
+    """{repo: its entries}. `products` gives the products and sites of the catalogs, as {id, repo, path}."""
+    known = products()
+    if not known:
+        raise DigestError("the catalogs name no product, so a digest cannot be checked")
+    return {repo: for_repository(files, entries, known, repo) for repo in repos}
 
 
 def _id(number):

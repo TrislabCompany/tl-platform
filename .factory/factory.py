@@ -1371,8 +1371,7 @@ def cmd_digest(args):
         W.git(top, "fetch", "-q", "origin", "main")
         files = P.read_ref(top, "origin/main", D.DECISIONS)
         entries, names = D.decisions(files, _denied(top)), D.moved(files.get("map.md"))
-        mine = D.per_repository(files, entries, [args.write] if args.write else list(waves), conf.get("starters", []),
-                                gh.product_ids)
+        mine = D.per_repository(files, entries, [args.write] if args.write else list(waves), gh.products)
         if args.write:
             lines = D.write(waves[args.write], workspace, gh, mine[args.write], names, conf, App().github())
         else:

@@ -42,6 +42,7 @@ A task of the central plan is checked as a step whose pull request is `final`. I
    - a missing permission check, tenant filter or validation;
    - a test that cannot fail, or that was weakened to pass;
    - a contract that is bypassed, or that breaks without being in the spec;
+   - a module that takes in another domain's words, fields or logic, references another module past its `Contracts`, or reads its tables;
    - old code kept next to its replacement.
 5. **The docs.** They change with the code, in the same pull request. Where the repository has `docs/product/`, a change that a user can see is there. A change of behaviour, settings, setup or an interface is on the technical page under `docs/` that describes it. A page that the change makes untrue is a blocking finding.
 6. **The public record.** No client name, contact, price, secret or personal data anywhere in the diff.

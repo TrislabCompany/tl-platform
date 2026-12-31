@@ -3,9 +3,7 @@
 docs/v2/hooks-template.md into a repository's .claude/settings.json. Reads the tool call as JSON on stdin; exit 2
 with a message on stderr refuses it.
 
-Refuses: `gh pr merge` from a session started with a role (a call with an agent_type: every v3 lead and builder, and
-a v2 teammate). The plain lead of construction's wave 1 merges a step's pull request after the person approved it,
-until construction has adopted v3 (docs/v3/cutover.md, C5). Also refuses: a forced `git push` or `git worktree remove`, wherever the flag stands; an
+Refuses: `gh pr merge`, from every session: a person merges, or the factory's workflows do. Also refuses: a forced `git push` or `git worktree remove`, wherever the flag stands; an
 edit inside a main clone (work happens in a worktree); an edit outside the Allowed paths of the TASK.md in the
 worktree; an edit in a worktree whose TASK.md names another teammate than the call's agent_type; a Bash command that
 writes a file (sed -i, >, >>, tee) where an edit would be refused; a heavy run (dotnet test, playwright, docker build,
@@ -961,8 +959,8 @@ def decide(call, slots_held=None, public_check=None):
     tool, inp, cwd = call.get("tool_name"), call.get("tool_input") or {}, call.get("cwd") or os.getcwd()
     if tool == "Bash":
         cmd = inp.get("command", "")
-        if MERGE.search(cmd) and call.get("agent_type"):
-            return "A lead, builder or teammate never runs gh pr merge."
+        if MERGE.search(cmd):
+            return "An agent never runs gh pr merge: a person merges."
         msg = forced(cmd)
         if msg:
             return msg

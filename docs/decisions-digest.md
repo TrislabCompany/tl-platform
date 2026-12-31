@@ -3,25 +3,13 @@
 The decisions that bind this repository, each in one or two sentences. `factory digest` writes this file: never edit it.
 The full texts are with the factory's headquarters, which is private.
 
-## ADR-001: Personal apps: one app per idea, and a household is the tenant
-
-Each personal app is its own product with its own deployment, built from the same shared modules. Its tenant is a household or workspace: a person who uses the app alone has a workspace of one, and others join by invite.
-
 ## ADR-002: Self-service sign-up of new tenants
 
 Every product has self-service sign-up: a visitor signs up, confirms the e-mail and gets a new tenant on a trial plan. A platform change is needed only for a custom domain or a dedicated environment.
 
-## ADR-003: Associations: one product per kind of club
-
-Each kind of club gets its own product (hunting club, trade union, fan club, sports club). They share the modules underneath: members, news, events and fees.
-
 ## ADR-004: Product names are working names
 
 Every product name is a working name and may change; the brand is chosen later. The product's id is the stable key and never changes, so code and links use the id.
-
-## ADR-005: Health data in my-health
-
-`my-health` covers wellness only: data that users enter about themselves, with no diagnoses or medical records. A data protection impact assessment is done before the pilot.
 
 ## ADR-006: One shared legal pack
 
@@ -79,10 +67,6 @@ The framework uses Finbuckle 11 for tenancy, with EF Core 11 and the matching Np
 
 SaaS products and webapps send their e-mail with Azure Communication Services Email, in the EU, through the framework's mail building block.
 
-## ADR-020: AI and OCR provider
-
-Receipts are read with Azure AI Document Intelligence and recommendations come from Azure OpenAI, both in an EU region.
-
 ## ADR-021: Environments: local first, then its own sandbox, then production
 
 Trislab owns every SaaS product. It is built and accepted locally; an Azure environment is created only when it is mature and Trislab says go. It then runs in its own sandbox at `dev-<product>.trislab.com` for user acceptance, and moves to production only after Trislab approves that.
@@ -114,10 +98,6 @@ Visitor analytics on a website are off by default. A site can turn on Plausible 
 ## ADR-028: Image optimisation on websites, webapps and SaaS products
 
 Websites optimise images at build time with Astro (AVIF and WebP, several widths). Images that people upload in webapps and SaaS products are resized at the edge with Cloudflare Image Transformations.
-
-## ADR-029: Start Project submissions arrive as pull requests
-
-A confirmed Start Project submission arrives in Trislab's private records as a pull request with the answers in a file. Trislab reviews and merges it.
 
 ## ADR-030: One delivery process from idea to live
 

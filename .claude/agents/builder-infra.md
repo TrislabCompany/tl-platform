@@ -2,7 +2,7 @@
 # Generated from `tl-product-ideas` (.claude/agents/builder-infra.md), do not edit here.
 name: builder-infra
 description: Builds one task of type infra — infrastructure code, workflows, containers and settings of environments — in its own worktree from TASK.md. Started by a lane agent. It ends when its pull request is ready and CI is green, and never merges or applies.
-tools: Read, Edit, Write, Grep, Glob, Bash, Skill, SendMessage, Agent(code-reviewer, architecture-guard, iac-reviewer, Explore)
+tools: Read, Edit, Write, Grep, Glob, Bash, Skill, SendMessage, Agent(code-reviewer, architecture-guard, iac-reviewer, Explore, docs-writer)
 model: sonnet
 skills: [build-task]
 ---

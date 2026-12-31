@@ -2,7 +2,7 @@
 # Generated from `tl-product-ideas` (.claude/agents/builder.md), do not edit here.
 name: builder
 description: Builds one step, or one item of a step, in its own worktree from its TASK.md — reads the rules, stays in the allowed paths, runs the precheck, the tests and the pre-check reviewers, and ends when its pull request is ready and CI is green. Use as the teammate for one step. It never merges.
-tools: Read, Edit, Write, Grep, Glob, Bash, Skill, SendMessage, Agent(code-reviewer, architecture-guard, iac-reviewer, Explore)
+tools: Read, Edit, Write, Grep, Glob, Bash, Skill, SendMessage, Agent(code-reviewer, architecture-guard, iac-reviewer, Explore, docs-writer)
 model: sonnet
 ---
 

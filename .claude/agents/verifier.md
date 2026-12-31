@@ -34,7 +34,7 @@ When one that this pull request needs is missing or cannot be read, the verdict 
 
 A task of the central plan is checked as a step whose pull request is `final`. Its `paths` and Done when are in its file, and the `shared` list is its wave's, for a task in the wave's own repository. Where `spec/tests/acceptance/` has no test of the task, no acceptance result is expected: what the task's `acceptance` names is among the checks in `ci.json`.
 
-1. **The scope.** Every changed file lies in the step's `paths` or in the backlog's `shared` list. An acceptance test, a file in `docs/plan/` or `docs/v3/plan/`, or a gate file in the diff fails a build pull request.
+1. **The scope.** Every changed file lies in the step's `paths` or in the backlog's `shared` list; a page in `docs/product/` is always in scope. An acceptance test, a file in `docs/plan/` or `docs/v3/plan/`, or a gate file in the diff fails a build pull request.
 2. **The spec.** Take each line of the step's Done when, and find the code and the test that make it true. On a pull request marked `final`, all of them hold; on an earlier one, the goal of its item holds. Behaviour that the spec does not ask for is a finding too.
 3. **The acceptance result.** On a `final` pull request the step's acceptance tests ran on this head commit and are green. Skipped, missing or run on an older commit is not green.
 4. **The code.** Read it as a reviewer who has never seen it, against `AGENTS.md` and the rules in `head/.claude/rules/` for the paths it touches:
@@ -43,7 +43,7 @@ A task of the central plan is checked as a step whose pull request is `final`. I
    - a test that cannot fail, or that was weakened to pass;
    - a contract that is bypassed, or that breaks without being in the spec;
    - old code kept next to its replacement.
-5. **The docs.** In a product repository, a change that a user can see is in `docs/product/`.
+5. **The docs.** They change with the code, in the same pull request. Where the repository has `docs/product/`, a change that a user can see is there. A change of behaviour, settings, setup or an interface is on the technical page under `docs/` that describes it. A page that the change makes untrue is a blocking finding.
 6. **The public record.** No client name, contact, price, secret or personal data anywhere in the diff.
 
 Then start each reviewer whose paths in `review-triggers.yaml` match `files.txt`, all at once, each one once. `*` stays within one folder; `**` goes across folders, also none. Give each the folder, the paths that matched and the `why` of their triggers. A reviewer that you cannot start is a blocking finding. Their blocking findings are yours: repeat them, and do not soften or drop one because you disagree.

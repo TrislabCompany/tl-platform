@@ -516,15 +516,20 @@ class GitHub:
             raise GitHubError(" ".join(r.stderr.split())[:200] or "gh failed")
         return r.stdout
 
-    def product_ids(self):
-        """The ids of every product and site, for the guard of a starter, from the catalogs of the headquarters."""
+    def products(self):
+        """{id, repo, path} of every product and site, from the catalogs of the headquarters."""
         import yaml
-        ids = []
+        found = []
         for path, key in (("product-saas/catalog.yaml", "products"), ("product-website/catalog.yaml", "websites"),
                           ("product-webapp/catalog.yaml", "webapps")):
             text = self.file("tl-product-ideas", path)
-            ids += [str(p["id"]) for p in (yaml.safe_load(text) or {}).get(key, [])] if text else []
-        return ids
+            found += [{"id": str(p["id"]), "repo": p.get("repo"), "path": str(p.get("path") or "")}
+                      for p in (yaml.safe_load(text) or {}).get(key, [])] if text else []
+        return found
+
+    def product_ids(self):
+        """The ids of every product and site, for the guard of a starter."""
+        return [p["id"] for p in self.products()]
 
     def rulesets(self, repo):
         """[(id, name)] of the rulesets of a repository."""

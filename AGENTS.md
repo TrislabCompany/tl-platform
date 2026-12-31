@@ -91,10 +91,11 @@ Other sessions work at the same time. **Yours** is what you, or the workers you 
 | Topic | Rule |
 | --- | --- |
 | Finding work | `factory next` shows what is ready and why the rest waits; `factory board` shows every step. Both read git and GitHub each time: nobody writes a state by hand |
-| Docs first | Nothing is built before its milestone's spec is merged in `docs/plan/`. A change found while building goes into the spec first |
+| Docs first | Nothing is built before its task or milestone spec is approved. A change found while building goes into the plan first |
+| Docs with the change | Every task also updates the pages it changes: what a user can see in `docs/product/` (agent `docs-writer`), how it works and runs on the other pages of `docs/`. A repository's docs describe what is built there, never what is planned |
 | Worktrees | All work happens in your own locked worktree, on one branch from an up-to-date `origin/main`. `factory session <step>` makes it for a step. Main clones stay on `main`. Never use another session's worktree or branch, nor the name of a merged one |
 | Task file | A `TASK.md` in your worktree is your scope. A change outside its allowed paths is a question to the lead who started you |
-| What a person owns | The spec (`docs/plan/`, the acceptance tests) and the gate files (`.factory/gates.yaml` lists them) wait for a person's approval. A builder never changes them |
+| What a person owns | The spec (the plan, the acceptance tests) and the gate files (`.factory/gates.yaml` lists them) wait for a person's approval. A builder never changes them |
 | Identity | An agent acts on GitHub as `trislab-factory`, not as the person: `factory session` sets a step's worktree up, `factory identity <folder>` any other. There, write with `factory gh pr\|issue\|label ...`; `gh` alone is for reading. `trislab-verifier` only judges: `factory verify` |
 | Releases | release-please tags what it releases, when its release pull request merges. A module without it gets its tag from `factory tag <repository> <module>/v<x.y.z>`, run in the factory's headquarters; never `git tag` and push |
 | Merging | An agent never merges, approves or pushes to `main`. A pull request merges by itself once CI and the verifier are green; one that touches what a person owns waits for that person |

@@ -2,7 +2,7 @@
 # Generated from `tl-product-ideas` (.claude/agents/builder-repair.md), do not edit here.
 name: builder-repair
 description: Repairs the merge conflict of one pull request that belongs to no task, in a worktree of its own from TASK.md. Started only by `factory repair`, which `factory tick` calls. It never merges the pull request.
-tools: Read, Edit, Write, Grep, Glob, Bash, Skill, Agent(code-reviewer, architecture-guard, iac-reviewer, Explore)
+tools: Read, Edit, Write, Grep, Glob, Bash, Skill, Agent(code-reviewer, architecture-guard, iac-reviewer, Explore, docs-writer)
 model: sonnet
 skills: [fix-ci]
 ---

@@ -588,8 +588,9 @@ MAY_START = {
     "wave-lead": ("builder", "security-reviewer", "perf-reviewer", "ui-reviewer", "iac-reviewer", "Explore"),
     "verifier": ("security-reviewer", "data-reviewer", "perf-reviewer", "ui-reviewer", "accessibility-reviewer",
                  "architecture-guard", "iac-reviewer", "starter-guard"),
-    **dict.fromkeys(BUILDERS, ("code-reviewer", "architecture-guard", "iac-reviewer", "Explore")),
+    **dict.fromkeys(BUILDERS, ("code-reviewer", "architecture-guard", "iac-reviewer", "Explore", "docs-writer")),
     **dict.fromkeys(REVIEWERS, ()),
+    "docs-writer": (),
 }
 # The roles that only coordinate run only these: {role: the factory's subcommands}. Everything else they run only reads.
 FACTORY_OF = {
@@ -635,7 +636,8 @@ LOCAL_PAGE = re.compile(rf"(?:(?:https?://)?(?:(?:[\w-]+\.)*localhost|127\.0\.0\
 TO_NOWHERE = re.compile(r"(?:(?:&>|>>?)[ \t]*/dev/null|>&\d)(?=[ \t\n;|&()]|$)")
 # The planning roles have no shell, and write only here (from the root of their worktree)
 WRITES = {"test-author": (r"(?:^|.*/)tests/acceptance/.+", "the acceptance tests"),
-          "architect": (r"(?:docs/plan|docs/v3/plan|product-(?:saas|webapp)/.+/plan)/.+", "the plan and its data models")}
+          "architect": (r"(?:docs/plan|docs/v3/plan|product-(?:saas|webapp)/.+/plan)/.+", "the plan and its data models"),
+          "docs-writer": (r"(?:^|.*/)docs/product/.+", "the user documentation")}
 
 
 def _starts(words):

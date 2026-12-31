@@ -54,11 +54,18 @@ def title(step, unit, kind="feat", breaking=False):
     return f"{kind}({step['id']}){'!' if breaking else ''}: {unit['title']}"
 
 
+DOCS = "docs/product/**"  # every task may, and has to, change the pages that say what it built
+
+
+def _with_docs(paths):
+    return paths if DOCS in paths else [*paths, DOCS]
+
+
 def task_text(plan, step, unit, folder):
     """TASK.md, only from the plan: no path of this computer and nothing from another repository."""
     item, final = unit["item"], is_final(step, unit["item"])
     milestone = plan["milestones"].get(step["milestone"])
-    paths = [*unit["paths"], *(s for s in plan["shared"] if s not in unit["paths"])]
+    paths = _with_docs([*unit["paths"], *(s for s in plan["shared"] if s not in unit["paths"])])
     checks = [f"  - {c}" for c in step["done_when"]]
     return "\n".join([
         f"# Task: {S.label(unit)} {unit['title']}", "",
@@ -278,7 +285,7 @@ def task_title(task, kind=None, breaking=False):
 
 def central_task_text(plan, task, context):
     """TASK.md of a task: its own text from the plan, and what to read. Nothing of this computer."""
-    paths = [*task["paths"], *(s for s in task["shared"] if s not in task["paths"])]
+    paths = _with_docs([*task["paths"], *(s for s in task["shared"] if s not in task["paths"])])
     sections = []
     for heading in ("Why", "Done when", "What", "What to test", "Notes"):
         text = P.section(task["body"], heading)
@@ -292,6 +299,7 @@ def central_task_text(plan, task, context):
         "- **Never change:** the acceptance tests and the plan",
         "- **Must pass:**", *(f"  - {a}" for a in task["acceptance"]),
         *(["- **Read before you build:**", *context] if context else []),
+        "- **Docs:** the pages that describe what you change are changed in the same pull request (skill `finish-step`)",
         "- **Report:** one line: task, pull request, Done when yes or no. Never merge.", "", *sections])
 
 

@@ -1,2 +1,3 @@
-# Every path is owned by the platform team (02 section 7 of tl-cloud-infrastructure).
-* @TrislabCompany/devops
+# Generated from .factory/gates.yaml by `factory gates --write`. Never edited by hand: `factory check` fails
+# when this file and the list differ. A pull request that touches one of these paths waits for the team.
+/** @TrislabCompany/devops

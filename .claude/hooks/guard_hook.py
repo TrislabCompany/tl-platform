@@ -985,7 +985,8 @@ def decide(call, slots_held=None, public_check=None):
                     "<module>/v<x.y.z>` checks it and makes it.")
         caller = call.get("agent_type")
         by_hand = merges_or_tags(cmd, _base(cmd, cwd))
-        if by_hand and (caller or acts_as_app(where)):
+        # a merge in any form is refused in every session; a tag only for a role or the factory app
+        if by_hand == "merge" or by_hand and (caller or acts_as_app(where)):
             return ("An agent never merges by itself: `python .factory/factory.py merge <pr>` hands it to the merge queue."
                     if by_hand == "merge" else
                     "An agent never makes a tag or a release by itself: `factory release` or `factory tag` do.")

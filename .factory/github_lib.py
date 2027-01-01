@@ -563,6 +563,18 @@ class GitHub:
             latest.setdefault(s["context"], (s["context"], s["state"], (s.get("creator") or {}).get("login", "")))
         return list(latest.values())
 
+    def approvers(self, repo, number, sha):
+        """Who approves a pull request as it is at the commit `sha`: the logins whose last answer is an approval of it."""
+        last, page = {}, 1
+        while True:
+            got = self._gh("api", f"repos/{ORG}/{repo}/pulls/{number}/reviews?per_page=100&page={page}") or []
+            for r in got:  # oldest first; a comment takes no approval back
+                if r["state"] != "COMMENTED":
+                    last[(r.get("user") or {}).get("login", "")] = (r["state"], r.get("commit_id"))
+            if len(got) < 100:
+                return sorted(who for who, answer in last.items() if answer == ("APPROVED", sha))
+            page += 1
+
     def merge(self, repo, number, sha):
         """Squash-merges a pull request, only when its head is still `sha`."""
         self._gh("api", "-X", "PUT", f"repos/{ORG}/{repo}/pulls/{number}/merge", "-f", "merge_method=squash", "-f", f"sha={sha}")

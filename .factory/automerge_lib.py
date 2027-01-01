@@ -16,7 +16,7 @@ import github_lib as G
 RECORDS_BRANCH = "records-"
 VERIFIER_APP = "trislab-verifier[bot]"
 CI_OK = G.GREEN
-PASSES = {"behind": 0, "ci": [("-", "SUCCESS")], "main_green": True, "touched": [], "person": [],
+PASSES = {"behind": 0, "ci": [("-", "SUCCESS")], "main_green": True, "touched": [], "person": [], "check": [],
           "statuses": [("verifier", "success", VERIFIER_APP)]}
 
 
@@ -36,15 +36,19 @@ def reasons(pull, conf, switch, facts):
     if not facts["main_green"]:
         why.append("main is not green")
     records = "records" in facts  # `factory records` writes these: the plan's check judges them, not a verifier
+    # what a person owns is theirs to judge: an owner's approval of this commit stands for the verdict too, because the
+    # verifier fails a pull request that changes a gate file
+    approved = bool(facts["touched"] or facts["person"]) and bool(facts.get("approved"))
     if records:
         why += facts["records"]
-    elif not _verified(facts["statuses"]):
+    elif not approved and not _verified(facts["statuses"]):
         why.append(f"no green `verifier` status posted by {VERIFIER_APP}")
-    if facts["touched"]:
-        why.append("it touches a path that a person owns: " + ", ".join(facts["touched"][:3]))
-    if facts["person"]:
+    if facts["touched"] and not approved:
+        why.append("it touches a path that a person owns, and no owner has approved its last commit: "
+                   + ", ".join(facts["touched"][:3]))
+    if facts["person"] and not approved:
         why.append("a person decides: " + "; ".join(facts["person"][:3]))
-    return why
+    return why + facts["check"]
 
 
 def _verified(statuses):
@@ -60,7 +64,8 @@ def merge_reasons(repo, pull, conf, switch, facts):
     if repo in conf["person_merges"]:
         why.append(f"a person merges everything in {repo}")
     if repo == conf["headquarters"]:
-        why.append(f"{repo} has no merge queue: its auto-merge workflow merges")
+        why.append(f"{repo} has no merge queue: its auto-merge workflow merges, within about 15 minutes, once the verifier "
+                   "passes it, or once an owner approves it on GitHub when it touches what a person owns")
     if pull["draft"]:
         why.append("it is a draft")
     if pull["author"] not in conf["auto_merge_authors"]:
@@ -145,11 +150,13 @@ def gather(repo, pull, conf, gh, trusted, entries, run=subprocess.run):
     main = [(n, a) for n, a in gh.checks(repo, gh.head(repo)) if n not in conf["breaker"]["ignore_checks"]]
     facts = {"behind": gh.behind(repo, head), "ci": ci, "main_green": all(a in CI_OK for _, a in main),
              "statuses": gh.statuses(repo, head),
-             "touched": [f for f, _ in gates_lib.owned(entries, gh.pull_files(repo, pull["number"]))], "person": []}
+             "touched": [f for f, _ in gates_lib.owned(entries, gh.pull_files(repo, pull["number"]))], "person": [],
+             "check": []}
     records = pull.get("branch", "").startswith(RECORDS_BRANCH)
+    facts["approved"] = [] if records else sorted(set(gh.approvers(repo, pull["number"], head)) & set(conf.get("owners") or []))
     if records:
         facts["touched"] = []  # the plan and the evidence are a person's, but for exactly these fields
-    elif facts["touched"]:
+    elif facts["touched"] and not facts["approved"]:
         return facts  # it waits anyway
     folder = tempfile.mkdtemp(prefix="auto-merge-")
     try:
@@ -169,7 +176,7 @@ def gather(repo, pull, conf, gh, trusted, entries, run=subprocess.run):
         out = r.stdout.splitlines()
         facts["person"] = [x.removeprefix("a person decides: ") for x in out if x.startswith("a person decides: ")]
         if r.returncode:
-            facts["person"].append("`factory check` fails: " + " ".join(out[-1:]))
+            facts["check"].append("`factory check` fails: " + " ".join(out[-1:]))  # no approval outweighs this
     finally:
         shutil.rmtree(folder, ignore_errors=True)
     return facts

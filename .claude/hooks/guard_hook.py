@@ -413,12 +413,13 @@ def goes_on(cmd, base="."):
 
 def _api_goes_on(args, cmd, base):
     """The same for `gh api`. An issue that GraphQL closes has an id that is not known here, so any counts."""
-    if "graphql" in args:
-        return any(t is None or re.search(r"\bcloseIssue\b", t) for t in _queries(args, cmd, base))
-    method = _method(args)
+    method, fields, inputs, ends = _api_call(args)
+    paths = _paths(ends)
+    if _is_graphql(paths):
+        return any(t is None or re.search(r"\bcloseIssue\b", t) for t in _queries(fields, inputs, cmd, base))
     if method == "GET":
         return False
-    for a in _endpoints(args):
+    for a in paths:
         path, _, label = a.partition("/labels")
         label = label.strip("/")
         if label and not ISSUE.search(path) and (_is_stop(label) or VARIABLE.search(label)):
@@ -431,24 +432,31 @@ def _api_goes_on(args, cmd, base):
     return False
 
 
-def _method(args):
-    """The method of a `gh api` call: with fields or a body and no method, `gh` sends a POST."""
-    methods = _options(args, "-X", "--method")
-    if methods:
-        return methods[-1].upper()
-    return "POST" if _options(args, "-f", "-F", "--field", "--raw-field", "--input") else "GET"
+def _api_call(args):
+    """(method, fields, body files, endpoint words) of the `gh api` call in args. With fields or a body and no method, `gh`
+    sends a POST. The first endpoint word is the endpoint."""
+    values, ends = _api_words(args[args.index("api") + 1:])
+    fields = [v for name in ("-f", "-F", "--field", "--raw-field") for v in values.get(name, [])]
+    inputs = values.get("--input", [])
+    methods = [re.split(r"[<>]", m)[0].upper() for name in ("-X", "--method") for m in values.get(name, [])]
+    return methods[-1] if methods else "POST" if fields or inputs else "GET", fields, inputs, ends
 
 
-def _endpoints(args):
-    """The plain words of a `gh api` call as GitHub reads an address: without what follows a `?`, and decoded."""
-    return [urllib.parse.unquote(re.split(r"[?#]", a)[0]) for a in _plain_words(args, API_VALUES)]
+def _paths(ends):
+    """The endpoint words as GitHub reads an address: without what follows a `?`, decoded, with single slashes."""
+    return [re.sub("/{2,}", "/", urllib.parse.unquote(re.split(r"[?#]", a)[0])).rstrip("/") for a in ends]
 
 
-def _queries(args, cmd, base):
+def _is_graphql(paths):
+    """Only the endpoint says so: a later word, such as one of a comment, does not."""
+    return bool(paths and GRAPHQL.fullmatch(paths[0]))
+
+
+def _queries(fields, inputs, cmd, base):
     """The texts of a GraphQL call; None is one that cannot be read."""
-    texts = [f.partition("=")[2] for f in _options(args, "-f", "-F", "--field", "--raw-field") if f.startswith("query=")]
+    texts = [f.partition("=")[2] for f in fields if f.startswith("query=")]
     return [_file_text(t[1:], cmd, base) if t.startswith("@") else t for t in texts] \
-        + [_file_text(p, cmd, base) for p in _options(args, "--input")]
+        + [_file_text(p, cmd, base) for p in inputs]
 
 
 def _plain_words(args, valued):
@@ -487,18 +495,17 @@ def _gh_answers(args, cmd, base):
         return any(t is None or unread(t) or UAT_COMMENT.search(t) for t in texts)
     if "api" not in args:
         return False
-    if "graphql" in args:
-        return any(t is None or unread(t) or ISSUE_MUTATION.search(t) for t in _queries(args, cmd, base))
-    method = _method(args)
+    method, fields, inputs, ends = _api_call(args)
+    endpoints = _paths(ends)
+    if _is_graphql(endpoints):
+        return any(t is None or unread(t) or ISSUE_MUTATION.search(t) for t in _queries(fields, inputs, cmd, base))
     if method == "GET":
         return False
-    endpoints = _endpoints(args)
     if any(ISSUE_COMMENTS.search(a) for a in endpoints):
         return True
     if method != "POST" and any(LABELS_OFF.search(a) for a in endpoints):
         return True
-    changed = _options(args, "--input") or any(re.match(r"body=|labels\b", f)
-                                               for f in _options(args, "-f", "-F", "--field", "--raw-field"))
+    changed = inputs or any(re.match(r"body=|labels\b", f) for f in fields)
     return bool(changed) and any(VARIABLE.search(a) or is_uat_issue(m.group(2), m.group(1), base)
                                  for a in endpoints for m in [ISSUE.search(a)] if m)
 
@@ -892,24 +899,38 @@ def _may_be_main(ends, fields, files):
 
 def _api_words(args):
     """The words of a `gh api` call as gh's own option parser reads them: ({option: its values}, the plain words). Short
-    options may be grouped, as in -iXPUT, and the value of an option is never taken for an option."""
+    options may be grouped, as in -iXPUT, and the value of an option is never taken for an option. A comment ends the
+    reading."""
     values, plain, words = {}, [], iter(args)
+
+    def redirected(word):  # `x>` and `x<`: the next word is the redirect's file
+        if word.endswith(("<", ">")):
+            next(words, None)
+
     for a in words:
         redirect = re.match(r"\d*[<>]+(.*)", a, re.S)
         if redirect:
             if not redirect.group(1):
                 next(words, None)
+        elif a.startswith("#"):
+            break
         elif a.startswith("--"):
             name, eq, value = a.partition("=")
             if name in API_VALUES:
                 values.setdefault(name, []).append(value if eq else next(words, ""))
+            else:
+                redirected(a)
         elif a.startswith("-") and len(a) > 1:
             for k, letter in enumerate(a[1:], 2):
+                if letter in "=<>":  # a value of an option that takes none, or a redirect: no more options
+                    redirected(a)
+                    break
                 if "-" + letter in API_VALUES:  # the rest of the word, or the next one, is its value
                     values.setdefault("-" + letter, []).append(a[k:].removeprefix("=") if a[k:] else next(words, ""))
                     break
         else:
             plain.append(re.split(r"[<>]", a)[0])
+            redirected(a)
     return values, plain
 
 
@@ -930,12 +951,10 @@ def merges_or_tags(cmd, base="."):
                 tag = "tag"
             if "api" not in args:
                 continue
-            values, ends = _api_words(args)
-            fields = [v for name in ("-f", "-F", "--field", "--raw-field") for v in values.get(name, [])]
-            files = [_file_text(p, cmd, base) for p in values.get("--input", [])]
-            methods = [m.upper() for name in ("-X", "--method") for m in values.get(name, [])]
-            paths = [re.sub("/{2,}", "/", urllib.parse.unquote(re.split(r"[?#]", a)[0])).rstrip("/") for a in ends]
-            if any(GRAPHQL.fullmatch(a) for a in paths):
+            method, fields, inputs, ends = _api_call(args)
+            files = [_file_text(p, cmd, base) for p in inputs]
+            paths = _paths(ends)
+            if _is_graphql(paths):
                 texts = [f.partition("=")[2] for f in fields if f.startswith("query=")]
                 texts = [_file_text(t[1:], cmd, base) if t.startswith("@") else t for t in texts] + [_query(t) for t in files]
                 # a query that cannot be read, from a file or a variable, may be one of these
@@ -944,7 +963,7 @@ def merges_or_tags(cmd, base="."):
                 if any(re.search(r"\bmutation\b", t) for t in texts) \
                         and any(TAG_MUTATION.search(t) for t in [*texts, *fields]):
                     tag = "tag"
-            elif any(m != "GET" for m in methods) if methods else fields or files:  # a call that writes
+            elif method != "GET":  # a call that writes
                 if any(MERGE_API.search(a) for a in paths) \
                         or any(FILE_API.search(a) for a in paths) and _may_be_main(ends, fields, files):
                     return "merge"

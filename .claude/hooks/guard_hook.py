@@ -10,7 +10,8 @@ writes a file (sed -i, >, >>, tee) where an edit would be refused; a heavy run (
 docker compose up --build) while the session holds no slot, see `product.py slot`. The slot rule applies only in a
 workspace that has the tl-product-ideas clone next to the repository; a clone elsewhere runs heavy freely.
 A call that the hook cannot check, because it fails itself, is refused too.
-v3 of the software factory adds: a merge, tag or release by `gh api` or `gh release` from an agent; `factory merge`,
+v3 of the software factory adds: a merge by `gh api`, from every session; a tag or release by `gh api` or `gh release`
+from a role or the factory app; `factory merge`,
 `release`, `tick` or `timer` from a builder; an agent started by a role that may not start it (MAY_START).
 v3 (ADR-034, docs/v3/quality-gates.md) adds: a push to `main` is refused; `factory token verifier`, reading an app's key
 (`cmdkey`, the Credential Manager, `key_lib`) and any `gh auth` command are refused, as is `factory rollback` (a person's);
@@ -71,6 +72,8 @@ LABEL_VALUES = ("-R", "--repo", "-n", "--name", "-c", "--color", "-d", "--descri
 ISSUE_VALUES = ("-R", "--repo", "-b", "--body", "-F", "--body-file", "-t", "--title", "-m", "--milestone", "--add-label",
                 "--remove-label", "--add-assignee", "--remove-assignee", "--add-project", "--remove-project",
                 "--type", "-c", "--comment", "-r", "--reason", "--duplicate-of")
+MERGE_VALUES = ("-R", "--repo", "-t", "--subject", "-b", "--body", "-F", "--body-file", "-A", "--author-email",
+                "--match-head-commit")
 SUBSTITUTION = re.compile(r"\$\(([^()\"'<]*)\)")
 VARIABLE = re.compile(r"[$`]")  # what a variable or another command gives is not known here
 ISSUE_MUTATION = re.compile(r"\baddComment\b|IssueComment\b|\b(?:delete|transfer|update)Issue\b"
@@ -413,12 +416,14 @@ def goes_on(cmd, base="."):
 
 def _api_goes_on(args, cmd, base):
     """The same for `gh api`. An issue that GraphQL closes has an id that is not known here, so any counts."""
-    if "graphql" in args:
-        return any(t is None or re.search(r"\bcloseIssue\b", t) for t in _queries(args, cmd, base))
-    method = _method(args)
+    method, fields, inputs, ends = _api_call(args)
+    paths = _paths(ends)
+    if _is_graphql(paths) \
+            and any(t is None or re.search(r"\bcloseIssue\b", t) for t in _queries(fields, inputs, cmd, base)):
+        return True
     if method == "GET":
         return False
-    for a in _endpoints(args):
+    for a in paths:
         path, _, label = a.partition("/labels")
         label = label.strip("/")
         if label and not ISSUE.search(path) and (_is_stop(label) or VARIABLE.search(label)):
@@ -431,24 +436,35 @@ def _api_goes_on(args, cmd, base):
     return False
 
 
-def _method(args):
-    """The method of a `gh api` call: with fields or a body and no method, `gh` sends a POST."""
-    methods = _options(args, "-X", "--method")
-    if methods:
-        return methods[-1].upper()
-    return "POST" if _options(args, "-f", "-F", "--field", "--raw-field", "--input") else "GET"
+def _api_call(args):
+    """(method, fields, body files, endpoint words) of the `gh api` call in args, the words after `gh`: options may stand
+    before `api` too. With fields or a body and no method, `gh` sends a POST."""
+    values, ends = _api_words(args)
+    ends = ends[ends.index("api") + 1:] if "api" in ends else ends
+    fields = [v for name in ("-f", "-F", "--field", "--raw-field") for v in values.get(name, [])]
+    inputs = values.get("--input", [])
+    # `gh` takes the last one typed; a `GET` does not count after another, because it may stand in a comment
+    methods = [re.split(r"[<>]", m)[0].upper() for m in values.get("-X", [])]
+    methods = [m for m in methods if m != "GET"] or methods
+    return methods[-1] if methods else "POST" if fields or inputs else "GET", fields, inputs, ends
 
 
-def _endpoints(args):
-    """The plain words of a `gh api` call as GitHub reads an address: without what follows a `?`, and decoded."""
-    return [urllib.parse.unquote(re.split(r"[?#]", a)[0]) for a in _plain_words(args, API_VALUES)]
+def _paths(ends):
+    """The endpoint words as GitHub reads an address: without what follows a `?`, decoded, with single slashes."""
+    return [re.sub("/{2,}", "/", urllib.parse.unquote(re.split(r"[?#]", a)[0])).rstrip("/") for a in ends]
 
 
-def _queries(args, cmd, base):
+def _is_graphql(paths):
+    """Any plain word says so, because which one `gh` takes as the endpoint is not sure: a variable before it may be empty.
+    The checks of a REST call run as well."""
+    return any(map(GRAPHQL.fullmatch, paths))
+
+
+def _queries(fields, inputs, cmd, base):
     """The texts of a GraphQL call; None is one that cannot be read."""
-    texts = [f.partition("=")[2] for f in _options(args, "-f", "-F", "--field", "--raw-field") if f.startswith("query=")]
+    texts = [f.partition("=")[2] for f in fields if f.startswith("query=")]
     return [_file_text(t[1:], cmd, base) if t.startswith("@") else t for t in texts] \
-        + [_file_text(p, cmd, base) for p in _options(args, "--input")]
+        + [_file_text(p, cmd, base) for p in inputs]
 
 
 def _plain_words(args, valued):
@@ -487,18 +503,18 @@ def _gh_answers(args, cmd, base):
         return any(t is None or unread(t) or UAT_COMMENT.search(t) for t in texts)
     if "api" not in args:
         return False
-    if "graphql" in args:
-        return any(t is None or unread(t) or ISSUE_MUTATION.search(t) for t in _queries(args, cmd, base))
-    method = _method(args)
+    method, fields, inputs, ends = _api_call(args)
+    endpoints = _paths(ends)
+    if _is_graphql(endpoints) \
+            and any(t is None or unread(t) or ISSUE_MUTATION.search(t) for t in _queries(fields, inputs, cmd, base)):
+        return True
     if method == "GET":
         return False
-    endpoints = _endpoints(args)
     if any(ISSUE_COMMENTS.search(a) for a in endpoints):
         return True
     if method != "POST" and any(LABELS_OFF.search(a) for a in endpoints):
         return True
-    changed = _options(args, "--input") or any(re.match(r"body=|labels\b", f)
-                                               for f in _options(args, "-f", "-F", "--field", "--raw-field"))
+    changed = inputs or any(re.match(r"body=|labels\b", f) for f in fields)
     return bool(changed) and any(VARIABLE.search(a) or is_uat_issue(m.group(2), m.group(1), base)
                                  for a in endpoints for m in [ISSUE.search(a)] if m)
 
@@ -851,6 +867,7 @@ def outside_writes(role, path):
 MERGE_MUTATION = re.compile(r"\b(?:mergePullRequest|enqueuePullRequest|enablePullRequestAutoMerge|mergeBranch"
                             r"|updateRefs?|createCommitOnBranch)\b")
 TAG_MUTATION = re.compile(r"\b(?:create|update|delete)Release\b|\bdeleteRef\b|refs/tags/")  # only in a mutation
+GRAPHQL = re.compile(r"(?:https?:/+[^/]+(?:/api)?)?/?graphql", re.I)  # the address may be written in full
 MERGE_API = re.compile(r"(?:^|/)(?:pulls/[^/\s]+/merge|merges|git/refs/heads/main)$")
 TAG_API = re.compile(r"(?:^|/)(?:releases(?:/\d+)?|git/tags)$|git/refs/tags/")
 FILE_API = re.compile(r"(?:^|/)contents/")  # writes a commit, on main when no branch is named
@@ -889,24 +906,69 @@ def _may_be_main(ends, fields, files):
                             for b in named)
 
 
+def _api_words(args):
+    """The words of a `gh api` call as gh's own option parser reads them: ({option: its values}, the plain words). Short
+    options may be grouped, as in -iXPUT, and the value of an option is never taken for an option. `--method` is
+    kept as `-X`."""
+    values, plain, words = {}, [], iter(args)
+
+    def redirected(word):  # `x>` and `x<`: the next word is the redirect's file
+        if word.endswith(("<", ">")):
+            next(words, None)
+
+    def keep(name, value):
+        if name in ("-X", "--method"):
+            name = "-X"
+            redirected(value)
+        values.setdefault(name, []).append(value)
+
+    for a in words:
+        redirect = re.match(r"\d*[<>]+(.*)", a, re.S)
+        if redirect:
+            if not redirect.group(1):
+                next(words, None)
+        elif a.startswith("--"):
+            name, eq, value = a.partition("=")
+            if name in API_VALUES:
+                keep(name, value if eq else next(words, ""))
+            else:
+                redirected(a)
+        elif a.startswith("-") and len(a) > 1:
+            for k, letter in enumerate(a[1:], 2):
+                if letter in "=<>":  # a value of an option that takes none, or a redirect: no more options
+                    redirected(a)
+                    break
+                if "-" + letter in API_VALUES:  # the rest of the word, or the next one, is its value
+                    keep("-" + letter, a[k:].removeprefix("=") if a[k:] else next(words, ""))
+                    break
+        else:
+            plain.append(re.split(r"[<>]", a)[0])
+            redirected(a)
+    return values, plain
+
+
 def merges_or_tags(cmd, base="."):
-    """"merge" or "tag" when a `gh` command does by itself what only the factory's commands may, else None."""
+    """"merge" or "tag" when a `gh` command does by itself what only the factory's commands may, else None. A merge
+    anywhere in cmd wins over a tag. It reads what a command spells out: a shell variable, a `gh` alias or `curl` gets past
+    it, so GitHub's branch rules are what keeps `main`."""
+    tag = None
     for words in simple_commands(cmd):
         for i, w in enumerate(words):
             args = words[i + 1:]
             if _name(w) != "gh":
                 continue
             said = _plain_words(args, ("-R", "--repo"))
-            if said[:2] == ["pr", "merge"]:
+            # read again with the values of `gh pr merge`, which may stand before the word `merge`
+            if said[:2] == ["pr", "merge"] or _plain_words(args, MERGE_VALUES)[:2] == ["pr", "merge"]:
                 return "merge"
             if said[:1] == ["release"] and said[1:2] and said[1] in ("create", "new", "edit", "delete", "upload"):
-                return "tag"
+                tag = "tag"
             if "api" not in args:
                 continue
-            fields = _options(args, "-f", "-F", "--field", "--raw-field")
-            files = [_file_text(p, cmd, base) for p in _options(args, "--input")]
-            methods = [m.upper() for m in _options(args, "-X", "--method")]
-            if "graphql" in args:
+            method, fields, inputs, ends = _api_call(args)
+            files = [_file_text(p, cmd, base) for p in inputs]
+            paths = _paths(ends)
+            if _is_graphql(paths):  # the REST check below runs as well
                 texts = [f.partition("=")[2] for f in fields if f.startswith("query=")]
                 texts = [_file_text(t[1:], cmd, base) if t.startswith("@") else t for t in texts] + [_query(t) for t in files]
                 # a query that cannot be read, from a file or a variable, may be one of these
@@ -914,18 +976,16 @@ def merges_or_tags(cmd, base="."):
                     return "merge"
                 if any(re.search(r"\bmutation\b", t) for t in texts) \
                         and any(TAG_MUTATION.search(t) for t in [*texts, *fields]):
-                    return "tag"
-            elif methods[-1] != "GET" if methods else fields or files:  # a call that writes
-                ends = _plain_words(args, API_VALUES)
-                paths = [re.sub("/{2,}", "/", urllib.parse.unquote(re.split(r"[?#]", a)[0])).rstrip("/") for a in ends]
+                    tag = "tag"
+            if method != "GET":  # a call that writes
                 if any(MERGE_API.search(a) for a in paths) \
                         or any(FILE_API.search(a) for a in paths) and _may_be_main(ends, fields, files):
                     return "merge"
                 sent = fields + [t if t is not None else "refs/tags/ unread" for t in files]
                 if any(TAG_API.search(a) for a in paths) \
                         or any("git/refs" in a for a in paths) and any("refs/tags/" in f for f in sent):
-                    return "tag"
-    return None
+                    tag = "tag"
+    return tag
 
 
 def factory_command(cmd):
@@ -985,7 +1045,8 @@ def decide(call, slots_held=None, public_check=None):
                     "<module>/v<x.y.z>` checks it and makes it.")
         caller = call.get("agent_type")
         by_hand = merges_or_tags(cmd, _base(cmd, cwd))
-        if by_hand and (caller or acts_as_app(where)):
+        # a merge in any form is refused in every session; a tag only for a role or the factory app
+        if by_hand == "merge" or by_hand and (caller or acts_as_app(where)):
             return ("An agent never merges by itself: `python .factory/factory.py merge <pr>` hands it to the merge queue."
                     if by_hand == "merge" else
                     "An agent never makes a tag or a release by itself: `factory release` or `factory tag` do.")

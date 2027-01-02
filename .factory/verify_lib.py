@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 
 import gates_lib
@@ -165,9 +166,46 @@ def auto_merge(node_id, token, request=T._request):
     request("POST", f"{T.API}/graphql", _headers(token), {"query": AUTO, "variables": {"id": node_id}})
 
 
+COPIED = ("AGENTS.md", ".mcp.json", ".factory/", ".claude/", ".agents/")  # where `agent-docs` writes
+
+
+def sweep(repo, pull, files, conf, workspace, run=subprocess.run):
+    """The commit of the headquarters' main whose copies are all that the pull request changes, or None. `agent-docs` of that
+    main writes the copies anew on the commit that the branch started from, and the whole tree must then be the pull
+    request's, to the byte. Nothing of the pull request runs. Its source was judged when it merged in the headquarters."""
+    home = conf["headquarters"]
+    if repo == home or not files or not all(f.startswith(COPIED) for f in files):
+        return None
+
+    def git(folder, *args):
+        r = run(["git", "-C", folder, *args], capture_output=True, text=True, encoding="utf-8", timeout=300)
+        if r.returncode:
+            raise VerifyError(f"git {args[0]} in {os.path.basename(folder)}: " + " ".join(r.stderr.split())[-200:])
+        return r.stdout.strip()
+    clone, source = os.path.join(workspace, repo), os.path.join(workspace, home)
+    git(clone, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main", f"refs/pull/{pull['number']}/head")
+    git(source, "fetch", "-q", "origin", "+refs/heads/main:refs/remotes/origin/main")
+    made = git(source, "rev-parse", "origin/main")
+    base = git(clone, "merge-base", "origin/main", pull["head"])
+    # worktrees next to the clones: `agent-docs` reads the kits of the other repositories there
+    there = [(source, os.path.join(workspace, f".sweep-{os.getpid()}-source"), made),
+             (clone, os.path.join(workspace, f".sweep-{os.getpid()}-copy"), base)]
+    try:
+        for owner, folder, commit in there:
+            git(owner, "worktree", "add", "-q", "--detach", folder, commit)
+        run([sys.executable, os.path.join(there[0][1], "scripts", "product.py"), "agent-docs", "--write", there[1][1]],
+            cwd=there[0][1], capture_output=True, text=True, encoding="utf-8", timeout=600)  # the trees say how it went
+        git(there[1][1], "add", "-A")
+        return made if git(there[1][1], "write-tree") == git(clone, "rev-parse", pull["head"] + "^{tree}") else None
+    finally:
+        for owner, folder, _ in there:
+            run(["git", "-C", owner, "worktree", "remove", "--force", folder], capture_output=True, timeout=120)
+
+
 def verify(repo, number, conf, gh, workspace, now, find_key, session_run=session, request=T._request, work=tempfile.mkdtemp,
-           held=None):
-    """Checks one pull request. Returns (lines, ok). `held(repo, pull)` says why a release window holds its merge."""
+           held=None, swept=sweep):
+    """Checks one pull request. Returns (lines, ok). `held(repo, pull)` says why a release window holds its merge. One that
+    only holds generated copies needs no session: `swept` compares it with its source."""
     pull = gh.verify_pull(repo, number)
     if pull["draft"]:
         return [f"#{number} is a draft: the builder is not done"], False
@@ -179,14 +217,18 @@ def verify(repo, number, conf, gh, workspace, now, find_key, session_run=session
     triggers = gh.file(repo, ".factory/review-triggers.yaml") or "triggers: []\n"
     reviewers, high = triggered(triggers, files)
     ids = gh.product_ids() if repo in conf.get("starters", []) else None
-    folder = work(prefix="verify-")
-    shutil.rmtree(folder)
-    try:
-        central = TASK_NUMBER.fullmatch(step_of(pull) or "")
-        fill(folder, repo, pull, files, diff, workspace, triggers, ids, conf["headquarters"] if central else None)
-        answer = session_run(folder, high)
-    finally:
-        shutil.rmtree(folder, ignore_errors=True)
+    made = swept(repo, pull, files, conf, workspace)
+    if made:
+        answer, reviewers = json.dumps({"verdict": "pass", "head": pull["head"], "findings": []}), []
+    else:
+        folder = work(prefix="verify-")
+        shutil.rmtree(folder)
+        try:
+            central = TASK_NUMBER.fullmatch(step_of(pull) or "")
+            fill(folder, repo, pull, files, diff, workspace, triggers, ids, conf["headquarters"] if central else None)
+            answer = session_run(folder, high)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
     with spent():
         verdict, findings = parse(answer, pull["head"])
         if gh.verify_pull(repo, number)["head"] != pull["head"]:
@@ -195,7 +237,8 @@ def verify(repo, number, conf, gh, workspace, now, find_key, session_run=session
         post(repo, pull["head"], verdict, findings, token, request)
         note(workspace, conf, repo, pull, verdict)
         out = [f"#{number}: {verdict} on {pull['head'][:10]}"
-               + (f", reviewers: {', '.join(reviewers)}" if reviewers else "")]
+               + (f", reviewers: {', '.join(reviewers)}" if reviewers else "")
+               + (f", a generated sweep: exactly the copies that {conf['headquarters']} makes at {made[:10]}" if made else "")]
         out += [f"  {f.get('severity')}: {f.get('file')}:{f.get('line')} {f.get('problem')}" for f in findings]
         if verdict == "pass":
             lane = [l for l in pull["labels"] if l in LANES]
